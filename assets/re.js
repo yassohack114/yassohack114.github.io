@@ -434,6 +434,7 @@ const S = {
   name: "", bytes: null, work: null, format: "bin", info: null, cur: null,
   edits: [], hexPage: 0, tab: "overview", strings: [], strQuery: "", checksumFix: true,
   res: null, resPick: null, icoNew: null, msgRes: null, strNew: "", verMsg: null,
+  gate: null, gateSel: null, gateRef: null, gatePrev: null, gateToken: 0, gateRunning: false,
 };
 
 function bytesChanged() {
@@ -454,6 +455,15 @@ function refreshDerived() {
   S.strings = findStrings(S.work);
   const pages = Math.max(1, Math.ceil(S.work.length / PAGE));
   if (S.hexPage > pages - 1) S.hexPage = pages - 1;
+  S.gate = null;
+  S.gateToken = (S.gateToken || 0) + 1;
+  S.gatePrev = null;
+}
+
+function offOfAddr(addr) {
+  const i = S.cur || S.info;
+  if (!i || !i.rvaToOffset) return -1;
+  return i.rvaToOffset(addr - (i.imageBase || 0));
 }
 
 function gotoHex(off) {
@@ -514,6 +524,7 @@ function takeFile(file) {
     S.orig = parsed.info;
     S.res = parsed.format === "pe" ? RES.parseResources(bytes, parsed.info) : null;
     S.resPick = null; S.icoNew = null; S.msgRes = null; S.verMsg = null; S.strNew = "";
+    S.gate = null; S.gateSel = null; S.gateRef = null; S.gatePrev = null;
     showDropErr("");
     $("drop").hidden = true;
     $("work").hidden = false;
@@ -548,6 +559,7 @@ function renderPane() {
   const p = S.tab;
   if (p === "overview") renderOverview();
   else if (p === "resources") renderResources();
+  else if (p === "gate") renderGate();
   else if (p === "sections") renderSections();
   else if (p === "imports") renderImports();
   else if (p === "disasm") renderDisasmShell();
@@ -1214,6 +1226,300 @@ function applyStringReplace(offsets, text) {
   renderStrings();
   renderStatus();
   flash(T("اتغيّر " + targets.length + " نص. راجعهم في تاب التعديل قبل التنزيل.", targets.length + " strings replaced. Check them in the Edits tab before you save."), false);
+}
+
+/* ---- license / feature gate view ---- */
+
+const GATE_WORDS = [
+  "trial", "licen", "expir", "activat", "unlock", "subscri", "serial",
+  "registrat", "evaluat", "demo", "purchase", "upgrade", "grace", "days left", "nag",
+];
+
+function vaOfOffset(off) {
+  const i = S.cur || S.info;
+  if (!i || !i.sections) return -1;
+  const s = i.sections.find((x) => off >= x.rawPtr && off < x.rawPtr + Math.max(x.rawSize, x.vsize, 1));
+  if (!s) return -1;
+  return (i.imageBase || 0) + s.va + (off - s.rawPtr);
+}
+
+function gateHits() {
+  const out = [];
+  S.strings.forEach((s) => {
+    const t = s.text.toLowerCase();
+    const word = GATE_WORDS.find((w) => t.indexOf(w) >= 0);
+    if (!word) return;
+    out.push({ offset: s.offset, kind: s.kind, text: s.text, word, va: vaOfOffset(s.offset) });
+  });
+  return out;
+}
+
+function insTargets(ins) {
+  const s = ins.opStr || "";
+  const out = [];
+  const rip = s.match(/\[rip\s*([+-])\s*0x([0-9a-f]+)\]/i);
+  if (rip) {
+    const d = parseInt(rip[2], 16) * (rip[1] === "-" ? -1 : 1);
+    out.push(ins.address + ins.size + d);
+  }
+  const abs = s.match(/\[(0x[0-9a-f]+)\]/i);
+  if (abs) out.push(parseInt(abs[1], 16));
+  const imm = s.match(/\b0x([0-9a-f]{4,})\b/i);
+  if (imm) out.push(parseInt(imm[1], 16));
+  return out;
+}
+
+/* sweep the executable sections once, in windows the wasm engine can take */
+async function sweepCode(maxBytes) {
+  const engine = await import("./re/disasm.js");
+  const i = S.cur || S.info;
+  if (!i || !i.sections) return [];
+  const arch = S.format === "pe"
+    ? (i.is64 ? "x64" : "x86")
+    : (i.machineName === "x86-64" ? "x64" : i.machineName === "x86" ? "x86" : i.machineName === "ARM64" ? "arm64" : "x86");
+  const base = i.imageBase || 0;
+  const acc = [];
+  let budget = maxBytes || 262144;
+  const secs = i.sections.filter((s) => s.exec && s.rawSize);
+  for (const s of secs) {
+    if (budget <= 0) break;
+    const total = Math.min(s.rawSize, budget);
+    let off = s.rawPtr;
+    const end = s.rawPtr + total;
+    let guard = 0;
+    while (off < end && guard++ < 128) {
+      const len = Math.min(32768, end - off);
+      const addr = base + s.va + (off - s.rawPtr);
+      let want = Math.max(32, Math.ceil(len / 2));
+      let r = null;
+      for (let attempt = 0; attempt < 6 && !r; attempt++) {
+        try {
+          r = await engine.disassemble(S.work, { arch, address: addr, offset: off, count: want, length: len });
+        } catch (e) {
+          want = Math.floor(want / 2);
+          if (want < 16) break;
+        }
+      }
+      if (!r || !r.instructions.length) break;
+      r.instructions.forEach((x) => acc.push(x));
+      const last = r.instructions[r.instructions.length - 1];
+      const used = last.address + last.size - addr;
+      if (used <= 0) break;
+      off += used;
+    }
+    budget -= total;
+  }
+  return acc;
+}
+
+async function startGateAnalysis() {
+  const token = (S.gateToken = (S.gateToken || 0) + 1);
+  const hits = gateHits();
+  const ins = await sweepCode(262144);
+  if (token !== S.gateToken) return;
+  const byTarget = new Map();
+  ins.forEach((x, idx) => {
+    insTargets(x).forEach((t) => {
+      if (!byTarget.has(t)) byTarget.set(t, []);
+      byTarget.get(t).push(idx);
+    });
+  });
+  const refs = hits.map((h) => (h.va >= 0 ? byTarget.get(h.va) || [] : []));
+  S.gate = { hits, ins, refs, forBytes: S.work.length };
+  if (S.tab === "gate") renderGate();
+}
+
+function jccInfo(ins) {
+  const m = (ins.mnemonic || "").toLowerCase();
+  if (!/^j/.test(m) || m === "jmp" || m === "jmpq") return null;
+  const b = ins.bytes;
+  let invertible = false;
+  if (b.length === 2 && b[0] >= 0x70 && b[0] <= 0x7f) invertible = true;
+  if (b.length === 6 && b[0] === 0x0f && b[1] >= 0x80 && b[1] <= 0x8f) invertible = true;
+  return { mnemonic: m, invertible };
+}
+
+/* the comparison that feeds the branch, plus the branch itself */
+function decisionWindow(ins, idx) {
+  /* walk back from the reference: the nearest comparison and the branch it feeds */
+  let cmpIdx = -1, backJcc = -1;
+  for (let j = idx; j >= Math.max(0, idx - 40); j--) {
+    const m = (ins[j].mnemonic || "").toLowerCase();
+    if (m === "ret" || m === "int3" || m === "ud2") break;
+    if (m === "cmp" || m === "test" || m === "sub" || m === "and" || m === "or" || m === "xor") { cmpIdx = j; break; }
+    if (backJcc < 0 && jccInfo(ins[j])) backJcc = j;
+  }
+  let jccIdx = -1;
+  if (cmpIdx >= 0 && backJcc > cmpIdx) jccIdx = backJcc;
+  if (jccIdx < 0 && cmpIdx >= 0) {
+    for (let j = cmpIdx; j < Math.min(ins.length, cmpIdx + 8); j++) {
+      if (jccInfo(ins[j])) { jccIdx = j; break; }
+    }
+  }
+  if (jccIdx < 0) {
+    for (let j = idx; j < Math.min(ins.length, idx + 40); j++) {
+      if (jccInfo(ins[j])) { jccIdx = j; break; }
+    }
+  }
+  const start = Math.max(0, (cmpIdx >= 0 ? cmpIdx : idx) - 6);
+  const end = Math.min(ins.length, (jccIdx >= 0 ? jccIdx : idx) + 7);
+  return { cmpIdx, jccIdx, start, end };
+}
+
+function renderGate() {
+  const el = $("pane-gate");
+  if (S.format === "bin") {
+    el.innerHTML = '<p class="re-note">' + T("الملف ده مش PE ولا ELF، فمفيش كود أقراه.", "This file is neither PE nor ELF, so there is no code to read.") + "</p>";
+    return;
+  }
+  let h = '<div class="re-cov"><div class="re-covr"><span>' + T("إيه ده", "What this is") + "</span><p>" +
+    T("قراءة ثابتة للملف: بتلاقي النصوص اللي حوالين الترخيص والتجربة والتفعيل، والإشارة المباشرة لكل نص في الكود، والمقارنة والفرع اللي بياخد القرار. انت اللي بتقلب الفرع بإيدك — مفيش زرار بيفتح حاجة لوحده.",
+      "A static read of the file: the strings around licensing, trials and activation, the direct code reference to each one, and the comparison plus the branch that makes the decision. You flip the branch yourself - nothing unlocks anything on its own.") +
+    "</p></div></div>";
+
+  if (!S.gate) {
+    h += '<p class="re-note" id="gatestat">' + T("بحلّل الكود… أول مرة بياخد ثانية أو اتنين.", "Reading the code... the first pass takes a second or two.") + "</p>";
+    el.innerHTML = h;
+    if (!S.gateRunning) { S.gateRunning = true; startGateAnalysis().then(() => { S.gateRunning = false; }).catch(() => { S.gateRunning = false; }); }
+    return;
+  }
+
+  const hits = S.gate.hits;
+  h += '<div class="re-grid">' + kv(T("نصوص ليها علاقة", "Matching strings"), String(hits.length)) +
+    kv(T("تعليمات اتقرأت", "Instructions read"), S.gate.ins.length.toLocaleString()) +
+    kv(T("إشارات مباشرة", "Direct references"), String(S.gate.refs.reduce((n, r) => n + r.length, 0))) + "</div>";
+
+  if (!hits.length) {
+    h += '<p class="re-note">' + T("مفيش نص فيه كلمة من كلمات الترخيص. جرّب تدوّر بنفسك في تاب النصوص.",
+      "No string matches the licensing words. Try your own search in the Strings tab.") + "</p>";
+    el.innerHTML = h;
+    return;
+  }
+
+  h += '<h3 class="re-h3">' + T("النصوص", "The strings") + "</h3>";
+  h += '<div class="re-scroll"><table class="re-tbl"><thead><tr><th>' + T("النص", "Text") + "</th><th>" +
+    T("الكلمة", "Word") + "</th><th>" + T("الموقع", "Offset") + "</th><th>" + T("العنوان", "Address") + "</th><th>" +
+    T("إشارات", "Refs") + "</th></tr></thead><tbody>";
+  hits.slice(0, 200).forEach((hit, i) => {
+    const n = S.gate.refs[i].length;
+    const on = S.gateSel === i;
+    h += "<tr class='" + (on ? "on" : "") + "' data-hit='" + i + "'><td class='nm'>" + esc(hit.text.slice(0, 70)) +
+      (hit.kind === "utf16" ? ' <i class="re-tag">UTF-16</i>' : "") + "</td><td>" + esc(hit.word) +
+      "</td><td class='mono' dir='ltr'>0x" + hex(hit.offset, 6) + "</td><td class='mono' dir='ltr'>0x" + hex(hit.va, hit.va > 0xffffffff ? 12 : 8) +
+      "</td><td class='mono'>" + (n ? n : "—") + "</td></tr>";
+  });
+  h += "</tbody></table></div>";
+  if (hits.length > 200) h += '<p class="re-note">' + T("معروض أول ٢٠٠ نص.", "First 200 strings shown.") + "</p>";
+
+  const sel = S.gateSel;
+  if (sel !== null && sel !== undefined && hits[sel]) {
+    const hit = hits[sel];
+    const refs = S.gate.refs[sel];
+    h += '<h3 class="re-h3">' + T("مين بيشاور على النص ده", "What references it") + "</h3>";
+    if (!refs.length) {
+      h += '<p class="re-note">' + T("مفيش إشارة مباشرة. العنوان ممكن يكون محسوب بطريقة غير مباشرة (جدول أو حساب)، وده مش هيتلقط بقراءة ثابتة.",
+        "No direct reference. The address may be computed indirectly (a table or arithmetic), which a static read cannot follow.") + "</p>";
+    } else {
+      h += '<div class="re-repl">';
+      refs.slice(0, 40).forEach((idx) => {
+        const x = S.gate.ins[idx];
+        const on = S.gateRef === idx;
+        h += '<button type="button" class="re-mini' + (on ? " on" : "") + '" data-ref="' + idx + '"><span class="mono" dir="ltr">0x' +
+          hex(x.address, 8) + " · " + esc(x.mnemonic) + " " + esc((x.opStr || "").slice(0, 30)) + "</span></button>";
+      });
+      h += "</div>";
+    }
+
+    if (S.gateRef !== null && S.gateRef !== undefined && S.gate.ins[S.gateRef]) {
+      const idx = S.gateRef;
+      const w = decisionWindow(S.gate.ins, idx);
+      h += '<h3 class="re-h3">' + T("القرار", "The decision") + "</h3>";
+      h += '<p class="re-note">' + T("السطر المعلّم بالأحمر هو المقارنة، واللي بعده هو الفرع اللي بياخد القرار. الفرع ده هو البوابة.",
+        "The marked line is the comparison, the one after it is the branch that decides. That branch is the gate.") + "</p>";
+      h += '<div class="re-scroll"><table class="re-tbl dis"><thead><tr><th>' + T("العنوان", "Address") + "</th><th>" +
+        T("البايتات", "Bytes") + "</th><th>" + T("التعليمة", "Instruction") + "</th><th></th></tr></thead><tbody>";
+      for (let j = w.start; j < w.end; j++) {
+        const x = S.gate.ins[j];
+        const isCmp = j === w.cmpIdx;
+        const isJcc = j === w.jccIdx;
+        const isRef = j === idx;
+        const cls = isJcc ? "gatejcc" : isCmp ? "gatecmp" : isRef ? "gateref" : "";
+        h += "<tr class='" + cls + "'><td class='mono dim' dir='ltr'>0x" + hex(x.address, 8) +
+          "</td><td class='mono dim' dir='ltr'>" + Array.from(x.bytes).map(hex2).join(" ") +
+          "</td><td class='mono ins' dir='ltr'>" + esc(x.mnemonic) + (x.opStr ? " <span class='ops'>" + esc(x.opStr) + "</span>" : "") +
+          "</td><td class='fl'>" + (isJcc ? '<button type="button" class="re-mini" data-flip="' + j + '">' + T("اقلب الفرع", "Flip the branch") + "</button>" +
+            '<button type="button" class="re-mini" data-nop="' + j + '">' + T("شيل الفرع", "Nop it out") + "</button>" : "") + "</td></tr>";
+      }
+      h += "</tbody></table></div>";
+
+      if (S.gatePrev) {
+        h += '<div class="re-gprev"><b>' + T("قبل التطبيق: ", "Before you apply: ") + esc(S.gatePrev.label) + "</b>" +
+          '<span class="mono" dir="ltr">0x' + hex(S.gatePrev.offset, 6) + " · " + S.gatePrev.before.map(hex2).join(" ") +
+          " → " + S.gatePrev.after.map(hex2).join(" ") + "</span>" +
+          '<span class="re-resbar"><button type="button" class="ink" id="gateApply">' + T("طبّق", "Apply") + "</button>" +
+          '<button type="button" class="re-mini" id="gateCancel">' + T("إلغاء", "Cancel") + "</button></span></div>";
+      }
+      h += '<p class="re-note">' + T("التعديل بيدخل في نفس مسار التعديل العادي: بيتسجل في تاب التعديل، الملف بيتقرا تاني، ولو مش سليم مش هينزل.",
+        "The change goes through the normal edit path: logged in the Edits tab, the file re-read, and it will not download if it is not valid.") + "</p>";
+    }
+  }
+
+  el.innerHTML = h;
+
+  el.querySelectorAll("[data-hit]").forEach((r) => r.addEventListener("click", () => {
+    const i = parseInt(r.dataset.hit, 10);
+    S.gateSel = S.gateSel === i ? null : i;
+    S.gateRef = null; S.gatePrev = null;
+    renderGate();
+  }));
+  el.querySelectorAll("[data-ref]").forEach((b) => b.addEventListener("click", () => {
+    const idx = parseInt(b.dataset.ref, 10);
+    S.gateRef = S.gateRef === idx ? null : idx;
+    S.gatePrev = null;
+    renderGate();
+  }));
+  el.querySelectorAll("[data-flip]").forEach((b) => b.addEventListener("click", () => prepBranch(parseInt(b.dataset.flip, 10), "flip")));
+  el.querySelectorAll("[data-nop]").forEach((b) => b.addEventListener("click", () => prepBranch(parseInt(b.dataset.nop, 10), "nop")));
+  const ap = $("gateApply");
+  if (ap) ap.addEventListener("click", applyGatePatch);
+  const cc = $("gateCancel");
+  if (cc) cc.addEventListener("click", () => { S.gatePrev = null; renderGate(); });
+}
+
+function prepBranch(idx, mode) {
+  const x = S.gate.ins[idx];
+  const off = offOfAddr(x.address);
+  if (off < 0) return;
+  const before = Array.from(S.work.slice(off, off + x.size));
+  let after = null;
+  let label = "";
+  if (mode === "nop") {
+    after = before.map(() => 0x90);
+    label = T("شيل الفرع: " + x.mnemonic + " بقى nop", "Branch removed: " + x.mnemonic + " becomes nop");
+  } else {
+    const j = jccInfo(x);
+    if (!j || !j.invertible) { flash(T("الفرع ده مش من النوع اللي ينقلب بأمان.", "This branch is not one that can be safely inverted."), true); return; }
+    after = before.slice();
+    if (before.length === 2) after[0] = before[0] ^ 1;
+    else after[1] = before[1] ^ 1;
+    label = T("قلب الفرع: " + x.mnemonic + " بقى " + (before.length === 2 ? ((before[0] ^ 1) === 0x74 ? "je" : "jne") : "نوعه المعاكس"),
+      "Branch flipped: " + x.mnemonic + " becomes its opposite");
+  }
+  S.gatePrev = { offset: off, before, after, label, idx };
+  renderGate();
+}
+
+function applyGatePatch() {
+  const p = S.gatePrev;
+  if (!p) return;
+  p.after.forEach((v, i) => { S.work[p.offset + i] = v; });
+  S.edits.push({ offset: p.offset, before: p.before, after: p.after.slice(), at: Date.now(), undone: false });
+  S.gatePrev = null;
+  S.gate = null;
+  refreshDerived();
+  S.tab = "edits";
+  renderTabs();
+  renderPane();
 }
 
 /* ---- edits ---- */

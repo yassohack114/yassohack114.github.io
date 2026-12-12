@@ -257,3 +257,12 @@ html[lang="en"] .re-cta{font-family:var(--mono);letter-spacing:.02em}
 .re-vrow input{min-width:0}
 .re-vnums input{min-width:0;width:52px}
 .re-tbl{max-width:none}
+/* ---------- license gate view ---------- */
+.re-tbl tr.on td{background:rgba(169,236,184,.06)}
+.re-tbl tr.gatecmp td{background:rgba(232,68,58,.10)}
+.re-tbl tr.gatejcc td{background:rgba(169,236,184,.10)}
+.re-tbl tr.gateref td{box-shadow:inset 0 0 0 1px rgba(169,236,184,.25)}
+.re-gprev{display:grid;gap:8px;margin:14px 0 0;padding:14px 16px;border:1px solid rgba(169,236,184,.35);border-radius:12px;background:rgba(169,236,184,.05)}
+.re-gprev b{font-family:var(--mono);font-size:11px;letter-spacing:.06em;color:var(--green)}
+.re-gprev span.mono{font-size:11.5px;color:var(--muted);word-break:break-all}
+.re-mini.on{color:var(--green);border-color:var(--green)}
