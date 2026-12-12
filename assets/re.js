@@ -9,7 +9,14 @@
 
 const HEX = "0123456789abcdef";
 const hex2 = (b) => HEX[(b >> 4) & 15] + HEX[b & 15];
-export const hex = (n, w = 2) => (n >>> 0).toString(16).toUpperCase().padStart(w, "0");
+/* Full width hex, and no 32-bit cut: a 64-bit address keeps all its digits,
+   which (n >>> 0) used to throw away. Width only pads, it never truncates. */
+export const hex = (n, w = 2) => {
+  const v = Number(n);
+  if (!isFinite(v)) return "0".repeat(w);
+  const s = Math.floor(Math.abs(v)).toString(16).toUpperCase();
+  return (v < 0 ? "-" : "") + s.padStart(w, "0");
+};
 
 const SHA_K = new Uint32Array([
     0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
@@ -1104,8 +1111,8 @@ async function renderOverview() {
   if (S.format === "pe") {
     const date = new Date(i.timeDate * 1000);
     rows.push(kv(T("الصيغة", "Format"), i.kind + " · " + i.machineName));
-    rows.push(kv(T("نقطة الدخول", "Entry point"), "0x" + hex(i.entry, i.is64 ? 16 : 8)));
-    rows.push(kv("Image base", "0x" + hex(i.imageBase, i.is64 ? 16 : 8)));
+    rows.push(kv(T("نقطة الدخول", "Entry point"), "0x" + hex(i.entry, 8)));
+    rows.push(kv("Image base", "0x" + hex(i.imageBase, 8)));
     rows.push(kv(T("النظام الفرعي", "Subsystem"), i.subsystemName));
     rows.push(kv(T("السكاشن", "Sections"), String(i.numSections)));
     rows.push(kv(T("حجم الصورة", "Image size"), "0x" + hex(i.sizeOfImage, 8)));
@@ -1118,7 +1125,7 @@ async function renderOverview() {
   } else if (S.format === "elf") {
     rows.push(kv(T("الصيغة", "Format"), i.kind + " · " + i.endian + " · " + i.machineName));
     rows.push(kv(T("النوع", "Type"), i.typeName));
-    rows.push(kv(T("نقطة الدخول", "Entry point"), "0x" + hex(i.entry, i.is64 ? 16 : 8)));
+    rows.push(kv(T("نقطة الدخول", "Entry point"), "0x" + hex(i.entry, 8)));
     rows.push(kv(T("السكاشن", "Sections"), String(i.sections.length)));
     rows.push(kv(T("برامج التحميل", "Program headers"), String(i.phnum)));
   } else if (S.format === "apk") {
@@ -2159,7 +2166,7 @@ async function renderGate() {
     const on = S.gateSel === i;
     h += "<tr class='" + (on ? "on" : "") + "' data-hit='" + i + "'><td class='nm'>" + esc(hit.text.slice(0, 70)) +
       (hit.kind === "utf16" ? ' <i class="re-tag">UTF-16</i>' : "") + "</td><td>" + esc(hit.word) +
-      "</td><td class='mono' dir='ltr'>0x" + hex(hit.offset, 6) + "</td><td class='mono' dir='ltr'>0x" + hex(hit.va, hit.va > 0xffffffff ? 12 : 8) +
+      "</td><td class='mono' dir='ltr'>0x" + hex(hit.offset, 6) + "</td><td class='mono' dir='ltr'>" + (hit.va >= 0 ? "0x" + hex(hit.va, 8) : "—") +
       "</td><td class='mono'>" + (n ? n : "—") + "</td></tr>";
   });
   h += "</tbody></table></div>";
@@ -3195,8 +3202,6 @@ async function askBuild(it, quiet) {
 /* ---- the plan builders: every one either returns a plan card or says why not ---- */
 
 const askEntry = (n) => (S.apk ? S.apk.entries.find((e) => e.name === n) : null);
-/* a 64-bit address, without the 32-bit cut the shared hex() takes */
-const askHex = (n) => ((n >>> 0) === n ? hex(n, 8) : n.toString(16).toUpperCase().padStart(9, "0"));
 const needApk = () => (S.format !== "apk"
   ? T("العملية دي بتتطبّق على APK. الملف اللي فاتحه مش APK.", "That operation applies to an APK. The file open now is not an APK.")
   : !S.apk ? T("الأرشيف لسه بيتقرا. ثانية واحدة.", "The archive is still being read. One second.") : null);
@@ -3658,7 +3663,7 @@ async function askPlanGate(p) {
     op: "gate_flip",
     title: mode === "nop" ? T("شيل الفرع اللي بياخد قرار الترخيص", "Remove the branch that makes the licence decision")
       : T("اقلب الفرع اللي بياخد قرار الترخيص", "Flip the branch that makes the licence decision"),
-    target: T("عنوان ", "address ") + "0x" + askHex(showVa) + T(" · ملف 0x", " · file 0x") + hex(off, 6) +
+    target: T("عنوان ", "address ") + "0x" + hex(showVa, 8) + T(" · ملف 0x", " · file 0x") + hex(off, 6) +
       " · النص: " + hitText.slice(0, 40),
     before: best.j.mnemonic + " " + (best.j.opStr || "") + " · " + before.map(hex2).join(" "),
     after: (mode === "nop" ? "nop" : T("الفرع المعاكس", "the opposite branch")) + " · " + after.map(hex2).join(" "),
@@ -3674,7 +3679,7 @@ async function askPlanGate(p) {
       S.gatePrev = null;
       S.gate = null;
       await refreshDerived(false);
-      return askDone(T("الفرع اتغيّر عند 0x", "The branch changed at 0x") + askHex(showVa), false);
+      return askDone(T("الفرع اتغيّر عند 0x", "The branch changed at 0x") + hex(showVa, 8), false);
     },
   } };
 }
@@ -3820,14 +3825,14 @@ async function askPlanBytes(p, isNop) {
     return { plan: {
       op: "nop",
       title: T("nop على تعليمة", "nop an instruction"),
-      target: "0x" + askHex(i && i.imageBase && addr >= i.imageBase ? addr : ins.address) + T(" · ملف 0x", " · file 0x") + hex(off, 6) + " · " + ins.mnemonic + " " + (ins.opStr || ""),
+      target: "0x" + hex(i && i.imageBase && addr >= i.imageBase ? addr : ins.address, 8) + T(" · ملف 0x", " · file 0x") + hex(off, 6) + " · " + ins.mnemonic + " " + (ins.opStr || ""),
       before: before.map(hex2).join(" "), after: after.map(hex2).join(" "),
       notes: [T("التعليمة بتتمسح من الكود: الكود بيكمّل من اللي بعدها.", "The instruction is wiped: execution carries on with the next one.")],
       run: async () => {
         writeBytes(off, Uint8Array.from(after), Uint8Array.from(before));
         S.edits.push({ offset: off, before, after: after.slice(), at: Date.now(), undone: false });
         await refreshDerived(false);
-        return askDone(T("التعليمة عند 0x", "The instruction at 0x") + askHex(i && i.imageBase && addr >= i.imageBase ? addr : ins.address) + T(" بقت nop", " is now nop"), false);
+        return askDone(T("التعليمة عند 0x", "The instruction at 0x") + hex(i && i.imageBase && addr >= i.imageBase ? addr : ins.address, 8) + T(" بقت nop", " is now nop"), false);
       },
     } };
   }
@@ -3912,8 +3917,8 @@ async function askAnswer(q) {
         "The archive has " + S.apk.entries.length + " entries · " + dex + " classes.dex · " + libs + " .so libraries · " + res + " resources.arsc strings · manifest " + (apkMan ? "readable" : "unreadable"));
     }
     if (S.format === "pe" || S.format === "elf") {
-      return T(i.kind + " · " + i.numSections + " سكشن · نقطة الدخول 0x" + hex(i.entry, i.is64 ? 16 : 8) + " · " + S.strings.length + " نص مقروء",
-        i.kind + " · " + i.numSections + " sections · entry 0x" + hex(i.entry, i.is64 ? 16 : 8) + " · " + S.strings.length + " readable strings");
+      return T(i.kind + " · " + i.numSections + " سكشن · نقطة الدخول 0x" + hex(i.entry, 8) + " · " + S.strings.length + " نص مقروء",
+        i.kind + " · " + i.numSections + " sections · entry 0x" + hex(i.entry, 8) + " · " + S.strings.length + " readable strings");
     }
     return T("ملف خام: " + fmtSize(size) + "، مفيش ترويسة معروفة.", "A raw file: " + fmtSize(size) + ", no known header.");
   }
@@ -3925,7 +3930,7 @@ async function askAnswer(q) {
     if (apkMan) lines.push(T(apkMan.permissions.length + " إذن · " + apkMan.components.length + " مكوّن", apkMan.permissions.length + " permissions · " + apkMan.components.length + " components"));
   } else if (S.format === "pe" || S.format === "elf") {
     lines.push(i.kind + " · " + i.machineName + (i.subsystemName ? " · " + i.subsystemName : ""));
-    lines.push(T("نقطة الدخول 0x", "entry 0x") + hex(i.entry, i.is64 ? 16 : 8) + T(" · " + i.numSections + " سكشن", " · " + i.numSections + " sections"));
+    lines.push(T("نقطة الدخول 0x", "entry 0x") + hex(i.entry, 8) + T(" · " + i.numSections + " سكشن", " · " + i.numSections + " sections"));
     lines.push(T("سكاشن قابلة للتنفيذ: " + i.sections.filter((s) => s.exec).length, "executable sections: " + i.sections.filter((s) => s.exec).length));
   } else lines.push(T("ملف خام من غير ترويسة معروفة.", "A raw file with no known header."));
   lines.push(fmtSize(size) + " · " + S.name);
