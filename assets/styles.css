@@ -1150,3 +1150,30 @@ html[lang="en"] .lab__title{font-family:var(--mono);letter-spacing:.02em;font-si
   .how__warn{height:74px}
   .how h2{margin-top:44px}
 }
+
+/* ---------- the reverse engineering desk teaser ---------- */
+.re-teaser{
+  display:grid;gap:8px;padding:clamp(18px,2.6vw,28px);margin-bottom:clamp(20px,3vw,34px);
+  text-decoration:none;border-radius:var(--r);
+  transition:border-color .18s,transform .18s;
+}
+.re-teaser:hover{border-color:rgba(169,236,184,.4);transform:translateY(-1px)}
+.re-teaser__k{font-family:var(--mono);font-size:10px;letter-spacing:.32em;color:var(--green-mid)}
+.re-teaser b{
+  font-family:var(--disp);font-weight:900;font-size:clamp(20px,2.9vw,30px);
+  line-height:1.15;letter-spacing:-.01em;color:var(--ink);
+}
+html[lang="en"] .re-teaser b{font-family:var(--mono);letter-spacing:-.02em}
+.re-teaser__d{color:var(--muted);font-size:13.5px;line-height:1.85;max-width:70ch}
+.re-teaser__k{justify-self:start}
+.re-teaser__go{
+  justify-self:start;display:inline-flex;align-items:center;gap:9px;margin-top:10px;
+  font-family:var(--disp);font-weight:900;font-size:13px;letter-spacing:0;
+  color:#06120a;background:var(--green);border-radius:999px;padding:9px 18px;
+}
+html[lang="en"] .re-teaser__go{font-family:var(--mono);font-weight:700;font-size:11px;letter-spacing:.1em}
+.re-teaser__go::before{content:"\2190";font-family:var(--mono);font-size:17px;font-weight:400;line-height:1;transition:transform .18s}
+.re-teaser:hover .re-teaser__go::before{transform:translateX(-3px)}
+html[lang="en"] .re-teaser__go::before{content:"\2192"}
+html[lang="en"] .re-teaser:hover .re-teaser__go::before{transform:translateX(3px)}
+.re-teaser:hover .re-teaser__go{background:var(--green-hi)}

@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FSØC1FØTØUH — الهندسة العكسية</title>
+<meta name="description" content="افتح أي تطبيق في المتصفح: ترويسة PE، السكاشن، الاستيراد، النصوص، الإنتروبي، فك تعليمات بـ Capstone، وتعديل بايتات مع تنزيل نسخة معدّلة. الملف ما بيطلعش من جهازك.">
+<meta name="theme-color" content="#060a07">
+<meta property="og:title" content="FSØC1FØTØUH — Reverse engineering">
+<meta property="og:description" content="Read a real executable in your browser, disassemble it, patch it, and download the modified copy. Nothing is uploaded.">
+<meta property="og:type" content="website">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="assets/fonts/mono.woff" as="font" type="font/woff" crossorigin>
+<link rel="preload" href="assets/fonts/display.woff" as="font" type="font/woff" crossorigin>
+<link rel="preload" href="assets/fonts/text.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="assets/styles.css">
+<link rel="stylesheet" href="assets/re.css">
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="skull" viewBox="0 0 24 24">
+    <path d="M12 2.4c-4.8 0-8.2 3.4-8.2 7.7 0 2.5 1.1 4.4 2.7 5.6v3.2c0 1 .8 1.8 1.8 1.8h7.4c1 0 1.8-.8 1.8-1.8v-3.2c1.6-1.2 2.7-3.1 2.7-5.6 0-4.3-3.4-7.7-8.2-7.7z"
+      fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+    <circle cx="8.9" cy="10.1" r="1.45" fill="currentColor"/>
+    <circle cx="15.1" cy="10.1" r="1.45" fill="currentColor"/>
+    <path d="M12 12.3l-1.05 2.1h2.1z" fill="currentColor"/>
+    <path d="M9.3 17.8v2.8M12 17.8v2.8M14.7 17.8v2.8"
+      fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-dl" viewBox="0 0 24 24"><path d="M12 4v10m0 0-3.7-3.7M12 14l3.7-3.7M4.8 17.4v2.4h14.4v-2.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8.4 5.6 18.6 12 8.4 18.4z" fill="currentColor"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9.2 5.4v13.2M14.8 5.4v13.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M17.6 6.2 9.8 12l7.8 5.8z" fill="currentColor"/><path d="M7 6.2v11.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M6.4 6.2 14.2 12l-7.8 5.8z" fill="currentColor"/><path d="M17 6.2v11.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19.4V5.6m0 0-5 5m5-5 5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20.2S4.6 15.6 4.6 10.6A3.9 3.9 0 0 1 12 8.3a3.9 3.9 0 0 1 7.4 2.3c0 5-7.4 9.6-7.4 9.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+  <symbol id="i-up2" viewBox="0 0 24 24"><path d="M12 18.6V5.4m0 0-4.6 4.6M12 5.4l4.6 4.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<!-- atmosphere: fixed layers, all decorative -->
+<div class="bg" aria-hidden="true">
+  <div class="glow glow-green"></div>
+  <div class="glow glow-red"></div>
+  <div class="grid"></div>
+  <div class="scan"></div>
+</div>
+
+<a class="skip" href="index.html#shelf" data-en="Skip to the shelf">تخطى للرف</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="index.html">
+      <svg class="mark" aria-hidden="true"><use href="#skull"/></svg>
+      <span class="wordmark vhs tear" data-text="FSØC1FØTØUH">FS<span class="o">Ø</span>C1F<span class="o">Ø</span>T<span class="o">Ø</span>UH</span>
+    </a>
+    <span class="kicker">Security toolkit</span>
+    <a class="re-back" href="index.html" data-en="← back to the shelf">→ رجوع للرف</a>
+
+    <div class="idcard">
+      <span class="idcard__pic">
+        <img src="assets/ref/portrait.jpg" alt="" width="38" height="38" loading="eager">
+      </span>
+      <span class="idcard__txt">
+        <b>YASSIN Ø</b>
+        <i data-en="operator">المشغّل</i>
+      </span>
+    </div>
+
+    <div class="osd" dir="ltr" aria-hidden="true">
+      <span class="rec"><i></i>REC</span>
+      <span class="tc" id="tc">00:00:00</span>
+      <span class="sp">SP</span>
+      <span class="dt">DEC.12.2026</span>
+    </div>
+
+    <button class="lang" type="button" aria-label="تبديل اللغة" data-en-aria="Switch language">
+      <span data-lang="ar" class="on" aria-current="true">ع</span>
+      <span data-lang="en" aria-current="false">EN</span>
+    </button>
+  </div>
+</header>
+
+<main>
+
+  <section class="wrap re-intro">
+    <p class="re-kicker mono">RE // STATIC ANALYSIS</p>
+    <h1 class="re-h1" data-en="Reverse engineering">الهندسة العكسية</h1>
+    <p class="re-lead" data-en="Open any application from your machine, see what is inside it byte by byte, change what you want, and take a modified copy back. All of it happens in this tab: the file is never uploaded and never leaves your device.">
+      افتح أي تطبيق من جهازك، شوف اللي جواه بايت بايت، غيّر اللي انت عايزه، وطلّع نسخة معدّلة. كله بيحصل جوه التاب ده: الملف ما بيترفعش ولا بيطلع من جهازك.
+    </p>
+    <ul class="re-facts">
+      <li data-en="No upload">مفيش رفع</li>
+      <li data-en="No install">مفيش تثبيت</li>
+      <li dir="ltr">PE · ELF · raw</li>
+      <li dir="ltr">Capstone WASM</li>
+    </ul>
+  </section>
+
+  <section class="wrap re-tool">
+
+    <div class="re-drop" id="drop">
+      <svg class="re-drop__mark" aria-hidden="true"><use href="#skull"/></svg>
+      <p class="re-drop__t" data-en="Drop an application here">اسحب التطبيق هنا</p>
+      <p class="re-drop__s" data-en="exe, dll, elf, or any raw file. Up to 64 MB.">exe أو dll أو elf أو أي ملف خام. لحد ٦٤ ميجا.</p>
+      <input type="file" id="file" hidden>
+      <button type="button" class="ink re-cta" id="pick" data-en="Choose a file">اختار ملف</button>
+      <p class="re-drop__err" id="dropErr" hidden></p>
+      <p class="re-drop__p" data-en="It is read in this tab. Nothing is sent anywhere.">بيتقرا جوه التاب. مفيش حاجة بتتبعت لأي مكان.</p>
+    </div>
+
+    <div class="re-work" id="work" hidden>
+      <div class="re-file">
+        <div class="re-file__top">
+          <div>
+            <b id="fname" class="mono" dir="ltr">—</b>
+            <span id="fmeta" class="re-file__meta"></span>
+          </div>
+          <button type="button" class="re-mini" id="again" data-en="Another file">ملف تاني</button>
+        </div>
+        <dl class="re-file__hash">
+          <div><dt>SHA-256</dt><dd id="fsha" class="mono" dir="ltr">—</dd></div>
+          <div><dt>MD5</dt><dd id="fmd5" class="mono" dir="ltr">—</dd></div>
+          <div><dt>CRC32</dt><dd id="fcrc" class="mono" dir="ltr">—</dd></div>
+        </dl>
+      </div>
+
+      <nav class="re-tabs" role="tablist">
+        <button class="re-tab on" role="tab" aria-selected="true" data-pane="overview" data-en="Overview">نظرة عامة</button>
+        <button class="re-tab" role="tab" aria-selected="false" data-pane="sections" data-en="Sections">السكاشن</button>
+        <button class="re-tab" role="tab" aria-selected="false" data-pane="imports" data-en="Imports">الاستيراد</button>
+        <button class="re-tab" role="tab" aria-selected="false" data-pane="disasm" data-en="Disassembly">التفكيك</button>
+        <button class="re-tab" role="tab" aria-selected="false" data-pane="strings" data-en="Strings">النصوص</button>
+        <button class="re-tab" role="tab" aria-selected="false" data-pane="hex" data-en="Hex">الهيكس</button>
+        <button class="re-tab" role="tab" aria-selected="false" data-pane="edits" data-en="Edits">التعديل</button>
+      </nav>
+
+      <div class="re-body">
+        <div class="re-pane" data-pane="overview" id="pane-overview"></div>
+        <div class="re-pane" data-pane="sections" id="pane-sections" hidden></div>
+        <div class="re-pane" data-pane="imports" id="pane-imports" hidden></div>
+        <div class="re-pane" data-pane="disasm" id="pane-disasm" hidden></div>
+        <div class="re-pane" data-pane="strings" id="pane-strings" hidden></div>
+        <div class="re-pane" data-pane="hex" id="pane-hex" hidden></div>
+        <div class="re-pane" data-pane="edits" id="pane-edits" hidden></div>
+      </div>
+      <p class="re-lastdl" id="lastdl" dir="ltr"></p>
+    </div>
+
+  </section>
+
+</main>
+
+<footer class="foot">
+  <!-- reference 10: red binary rain, the footer band -->
+  <span class="foot__tex" aria-hidden="true"></span>
+  <div class="wrap status">
+    <span class="dot" aria-hidden="true"></span>
+    <span><b class="ar" data-en="Live">شغال</b></span>
+    <span>GitHub Pages</span>
+    <span class="ar" data-en="no trackers, no accounts">بدون تتبّع ولا حسابات</span>
+    <span class="sp name">FS<span class="o">Ø</span>C1F<span class="o">Ø</span>T<span class="o">Ø</span>UH</span>
+    <span>v2.0</span>
+  </div>
+</footer>
+
+<script src="assets/app.js" defer></script>
+<script type="module" src="assets/re.js"></script>
+</body>
+</html>
