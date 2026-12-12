@@ -126,7 +126,15 @@ export async function buildZip(files, onProgress) {
       const d = await deflateRaw(f.data);
       if (d && d.length < f.data.length) { method = 8; body = d; }
     }
-    const lh = new Uint8Array(30 + nameBytes.length);
+    /* an uncompressed entry is padded to a 4-byte boundary, the way zipalign
+       does it: Android R+ refuses to install an APK whose resources.arsc is
+       not stored and aligned */
+    let extra = 0;
+    if (method === 0) {
+      const head = 30 + nameBytes.length;
+      extra = (4 - ((off + head) % 4)) % 4;
+    }
+    const lh = new Uint8Array(30 + nameBytes.length + extra);
     const dv = new DataView(lh.buffer);
     dv.setUint32(0, 0x04034b50, true);
     dv.setUint16(4, 20, true);
@@ -138,7 +146,7 @@ export async function buildZip(files, onProgress) {
     dv.setUint32(18, body.length, true);
     dv.setUint32(22, f.data.length, true);
     dv.setUint16(26, nameBytes.length, true);
-    dv.setUint16(28, 0, true);
+    dv.setUint16(28, extra, true);
     lh.set(nameBytes, 30);
     parts.push(lh, body);
     central.push({ name: f.name, nameBytes, method, crc, csize: body.length, usize: f.data.length, off });

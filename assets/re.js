@@ -142,6 +142,7 @@ class R {
 
 import * as RES from "./re/resources.js";
 import * as APK from "./re/apk.js";
+import * as ASK from "./re/ask.js";
 
 const MACHINE = { 0x14c: "x86", 0x8664: "x86-64", 0x1c0: "ARM", 0xaa64: "ARM64", 0x200: "IA64", 0x1c4: "ARMv7" };
 const SUBSYS = { 1: "NATIVE", 2: "GUI", 3: "CUI", 7: "EFI", 9: "WINCE", 10: "EFI-GUI" };
@@ -587,6 +588,7 @@ const S = {
   strToken: 0, strRunning: false, strBytes: 0, strDone: 0, strCapped: false, strErr: 0,
   entToken: 0, entRunning: false, hash: null, hashRunning: false, hashDone: 0,
   windowEnd: 0, apk: null, apkBusy: false, apkMsg: null, apkSel: null, apkPick: null,
+  ask: { log: [], busy: false },
 };
 
 const cache = new Map();
@@ -1025,6 +1027,8 @@ async function takeFile(file) {
   S.strToken = (S.strToken || 0) + 1;
   S.entToken = (S.entToken || 0) + 1;
   S.apk = null; S.apkMsg = null; S.apkSel = null; S.apkPick = null;
+  S.apkPending = [];
+  S.ask = { log: [], busy: false };
   S.tab = "overview";
   $("drop").hidden = true;
   $("work").hidden = false;
@@ -1079,6 +1083,7 @@ async function renderPane() {
   if (p === "hex") return renderHex();
   if (p === "edits") return renderEdits();
   if (p === "apk") return renderApk();
+  if (p === "ask") return renderAsk();
 }
 
 function kv(k, v, mono) {
@@ -2325,6 +2330,15 @@ async function renderEdits() {
     const e = S.edits[idx];
     const later = S.edits.slice(idx + 1).some((x) => !x.undone);
     if (later) { flash(T("فيه تعديلات بعد ده. رجّعها من الآخر الأول.", "There are edits after this one. Undo from the end first."), true); return; }
+    if (e.kind === "struct" && e.mode === "apk") {
+      S.apkPending = (S.apkPending || []).filter((x) => x.entry.name !== e.entryName);
+      if (e.snapshot) apkCache.set(e.entryName, e.snapshot);
+      e.undone = true;
+      await refreshApkState();
+      await renderEdits();
+      await renderStatus();
+      return;
+    }
     if (e.kind === "struct") {
       S.work = new Uint8Array(e.snapshot);
       e.undone = true;
@@ -2415,6 +2429,12 @@ function checksumFold(sum, len) {
 }
 
 async function download() {
+  if (S.format === "apk" && S.apkPending && S.apkPending.length) {
+    flash(T("في مدخلات مستنية إعادة بناء. دوس «أعد بناء الـ APK» في تاب APK — التنزيل العادي مش هيجيبها.",
+      "Some entries are waiting for a rebuild. Press the rebuild button in the APK tab - the plain download will not carry them."), true);
+    S.tab = "apk"; renderTabs(); await renderPane();
+    return;
+  }
   const v = await verify();
   if (!v.ok) {
     flash(T("مش هينزل ملف مكسور. رجّع التعديل الأول.", "Not saving a broken file. Undo the edit first."), true);
@@ -2695,7 +2715,10 @@ async function apkPatchEntry(entry, contentOff, after, label) {
     return true;
   }
   /* a different length, or a deflated entry: rebuild the archive */
-  S.apkPending = { entry, content: patched, label, oldSize: original.length };
+  apkCache.set(entry.name, patched);
+  if (!S.apkPending) S.apkPending = [];
+  S.apkPending = S.apkPending.filter((x) => x.entry.name !== entry.name);
+  S.apkPending.push({ entry, content: patched, label, oldSize: original.length });
   S.apkMsg = {
     bad: false,
     text: T(label + " · المدخل ده مضغوط، فمش هينفع نفس المساحة: التعديل جاهز وأول ما تدوس «أعد بناء الـ APK» بيتبني ملف جديد بالكامل. الـ APK الجديد لازم يتوقّع تاني على جهازك قبل ما الموبايل يقبله.",
@@ -2705,14 +2728,15 @@ async function apkPatchEntry(entry, contentOff, after, label) {
 }
 
 async function apkRepack() {
-  const pending = S.apkPending;
+  const pending = S.apkPending || [];
   const files = [];
   const entries = S.apk.entries;
   setBusy(T("بجهّز الأرشيف الجديد", "Rebuilding the archive"), 0, "");
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
     if (e.encrypted) { files.push({ name: e.name, data: new Uint8Array(0), deflate: false }); continue; }
-    const data = pending && pending.entry.name === e.name ? pending.content : await apkEntryBytes(e);
+    const hit = pending.find((x) => x.entry.name === e.name);
+    const data = hit ? hit.content : await apkEntryBytes(e);
     files.push({ name: e.name, data, deflate: e.deflated });
     setBusy(T("بجهّز الأرشيف الجديد", "Rebuilding the archive"), (i + 1) / entries.length, e.name);
     if (i % 8 === 0) await new Promise((r) => setTimeout(r, 0));
@@ -2724,7 +2748,7 @@ async function apkRepack() {
   saveBlob(new Blob(out.parts, { type: "application/vnd.android.package-archive" }), name);
   $("lastdl").textContent = T("اتنزّل: ", "Saved: ") + name + " · " + fmtSize(out.size) +
     T(" · مش موقّع: وقّعه على جهازك قبل التثبيت.", " · unsigned: sign it on your machine before installing.");
-  S.apkPending = null;
+  S.apkPending = [];
   S.apkMsg = {
     bad: false,
     text: T("الأرشيف الجديد نزل. مش موقّع، والموبايل مش هيقبله كده. على جهازك: zipalign -p 4 in.apk aligned.apk ثم apksigner sign --ks keystore.jks --out final.apk aligned.apk",
@@ -2923,9 +2947,9 @@ async function renderApk() {
   h += '<h3 class="re-h3">' + T("قبل ما تحطه على موبايل", "Before it goes on a phone") + "</h3>";
   h += '<p class="re-note">' + T("الـ APK المعدّل مش موقّع، وأندرويد مش هيثبّته كده. التوقيع بيحصل على جهازك بمفتاحك انت: zipalign -p 4 patched.apk aligned.apk ثم apksigner sign --ks keystore.jks --out final.apk aligned.apk. المفتاح لازم يكون نفس مفتاح النسخة الأصلية لو بتحدّث تطبيق متثبّت.",
     "A patched APK is not signed, and Android will not install it as it is. Signing happens on your machine with your key: zipalign -p 4 patched.apk aligned.apk, then apksigner sign --ks keystore.jks --out final.apk aligned.apk. It has to be the same key as the original build if you are updating an installed app.") + "</p>";
-  if (S.apkPending) {
-    h += '<div class="re-gprev"><b>' + T("جاهز لإعادة البناء: ", "Ready to rebuild: ") + esc(S.apkPending.label) + "</b>" +
-      '<span class="mono" dir="ltr">' + esc(S.apkPending.entry.name) + " · " + fmtSize(S.apkPending.oldSize) + "</span>" +
+  if (S.apkPending && S.apkPending.length) {
+    h += '<div class="re-gprev"><b>' + T("جاهز لإعادة البناء: ", "Ready to rebuild: ") + esc(S.apkPending.map((x) => x.label).join(" · ")) + "</b>" +
+      '<span class="mono" dir="ltr">' + esc(S.apkPending.map((x) => x.entry.name + " " + fmtSize(x.oldSize)).join(" · ")) + "</span>" +
       '<span class="re-resbar"><button type="button" class="ink" id="apkrepack">' + T("أعد بناء الـ APK ونزّله", "Rebuild the APK and download it") + "</button>" +
       '<button type="button" class="re-mini" id="apkcancel">' + T("إلغاء", "Cancel") + "</button></span></div>";
   }
@@ -2959,7 +2983,7 @@ async function renderApk() {
   const rp = $("apkrepack");
   if (rp) rp.addEventListener("click", apkRepack);
   const cc = $("apkcancel");
-  if (cc) cc.addEventListener("click", () => { S.apkPending = null; S.apkMsg = null; renderApk(); });
+  if (cc) cc.addEventListener("click", () => { S.apkPending = []; S.apkMsg = null; renderApk(); });
 }
 
 function apkMethodView(dex, sel) {
@@ -2987,4 +3011,937 @@ async function apkNopInstruction(classIdx, methodIdx, off) {
   const ok = await apkPatchEntry(dex.entry, contentOff, after, label);
   if (ok) S.apkMsg.text += T(" · الدالة دي بقيت " + (info.dis.instructions.length) + " تعليمة زي ما هي.", "");
   await renderApk();
+}
+
+/* ======================= the ask tab =======================
+   One sentence in, one real operation out. The parser and the byte work live
+   in assets/re/ask.js; this is the state, the plan card and the apply. */
+
+const ASK_LIMIT = () => T(
+  "الخانة دي بتفهم جملة واحدة لكل طلب، وعلى العمليات اللي تحت بس. مفيش سيرفر ولا إنترنت ولا موديل ذكاء اصطناعي: الصفحة بتقرا جملتك، بتقولك هتعمل إيه بالظبط وفي أنهي حتة، وبتنفّذه على الملف اللي فاتحه بعد ما توافق — والتعديل بيدخل ليستة التعديل زي أي تعديل بإيدك، وبيعدّي على نفس الفحص قبل التنزيل. لو الجملة مش من الحاجات اللي فاهماها، بتقولك مش فاهمة وبتعدّد اللي بتفهمه بدل ما تخترع حاجة.",
+  "This box handles one sentence per request, and only the operations listed below. No server, no internet, no AI model: the page reads your sentence, tells you exactly what it will do and where, and does it on the file you opened once you agree - the change lands in the edits log like one you made by hand, and goes through the same check before download. If the sentence is not one of the ones it understands, it says so and lists what it does understand instead of inventing something."
+);
+
+const ASK_EXAMPLES = [
+  { ar: "غيّر اسم التطبيق لـ MyApp", en: "change the app name to MyApp" },
+  { ar: "خلي النسخة 2.4.1", en: "set the version to 2.4.1" },
+  { ar: "شيل إذن الكاميرا", en: "remove the camera permission" },
+  { ar: "بدّل كلمة trial بكلمة full", en: "replace trial with full" },
+  { ar: "شيل شرط الترخيص", en: "remove the licence check" },
+  { ar: "غيّر الأيقونة", en: "change the icon" },
+  { ar: "إيه الأذونات اللي بيطلبها؟", en: "what permissions does it ask for?" },
+];
+
+const askSay = (o) => { S.ask.log.push(Object.assign({ who: "desk" }, o)); };
+
+function askMsgHtml(m, i) {
+  if (m.who === "me") return '<div class="re-askm me"><p class="re-askb">' + esc(m.text) + "</p></div>";
+  let h = '<div class="re-askm desk">';
+  if (m.text) h += '<p class="re-askb">' + esc(m.text) + "</p>";
+  if (m.help) {
+    h += '<div class="re-help">' + ASK.HELP.map((x) => '<button type="button" class="re-mini" data-act="ex" data-i="' + i + '" data-ex="' +
+      esc(L() === "en" ? x.exEn : x.exAr) + '">' + esc(L() === "en" ? x.en : x.ar) + "</button>").join("") + "</div>";
+  }
+  if (m.choices) {
+    h += '<div class="re-help">' + m.choices.map((c) => '<button type="button" class="re-mini" data-act="pick" data-i="' + i + '" data-op="' +
+      esc(c.op) + '">' + esc(L() === "en" ? c.label.en : c.label.ar) + "</button>").join("") + "</div>";
+  }
+  if (m.plan) h += askPlanHtml(m.plan, i);
+  if (m.actions) {
+    h += '<div class="re-help">' + m.actions.map((a) => '<button type="button" class="re-mini" data-act="' + a.act + '">' + esc(a.label) + "</button>").join("") + "</div>";
+  }
+  return h + "</div>";
+}
+
+function askPlanHtml(pl, i) {
+  let h = '<div class="re-plan">';
+  h += '<div class="re-plan__h"><b>' + esc(pl.title) + '</b><span class="mono">' + esc(pl.op) + "</span></div>";
+  h += kv(T("الهدف", "Target"), '<span class="re-val" dir="ltr">' + esc(pl.target) + "</span>", false);
+  if (pl.before !== null && pl.before !== undefined) h += kv(T("قبل", "Before"), '<span class="re-val">' + esc(pl.before) + "</span>", false);
+  if (pl.after !== null && pl.after !== undefined) h += kv(T("بعد", "After"), '<span class="re-val">' + esc(pl.after) + "</span>", false);
+  if (pl.notes && pl.notes.length) {
+    h += '<ul class="re-plan__n">' + pl.notes.map((n) => "<li>" + esc(n) + "</li>").join("") + "</ul>";
+  }
+  if (pl.choices && pl.choices.length > 1) {
+    h += '<label class="re-plan__sel">' + T("أنهي واحد", "Which one") + '<select id="asksel">' +
+      pl.choices.map((c) => '<option value="' + esc(c.id) + '">' + esc(c.label) + "</option>").join("") + "</select></label>";
+  }
+  if (pl.needFile) {
+    h += '<label class="re-plan__sel">' + T("اختار الصورة", "Choose the image") + '<input type="file" id="askfile" accept="' + esc(pl.needFile) + '"></label>';
+  }
+  h += '<div class="re-plan__b"><button type="button" class="ink" data-act="apply" data-i="' + i + '">' +
+    T("نفّذ", "Do it") + '</button><button type="button" class="re-mini" data-act="drop" data-i="' + i + '">' +
+    T("إلغاء", "Cancel") + "</button></div>";
+  return h + "</div>";
+}
+
+async function renderAsk() {
+  const el = $("pane-ask");
+  if (!el) return;
+  let h = '<div class="re-cov"><div class="re-covr"><span>' + T("إيه ده", "What this is") + "</span><p>" + ASK_LIMIT() + "</p></div></div>";
+  h += '<div class="re-asklog" id="asklog">';
+  if (!S.ask.log.length) {
+    h += '<p class="re-note">' + T("اكتب اللي عايزه في التطبيق، بجملتك. جرّب واحدة من اللي تحت.",
+      "Type what you want done to the app, in your own words. Try one of the lines below.") + "</p>";
+  }
+  S.ask.log.forEach((m, i) => { h += askMsgHtml(m, i); });
+  if (S.ask.busy) h += '<div class="re-askm desk"><p class="re-askb dim">' + T("شغال على الملف…", "Working on the file…") + "</p></div>";
+  h += "</div>";
+  h += '<div class="re-askin"><textarea id="askin" rows="2" dir="auto" placeholder="' +
+    esc(T("مثلاً: شيل إذن الكاميرا", "e.g. remove the camera permission")) + '"></textarea>' +
+    '<button type="button" class="ink" id="asksend">' + T("نفّذ", "Send") + "</button></div>";
+  h += '<div class="re-help re-askex">' + ASK_EXAMPLES.map((x) => '<button type="button" class="re-mini" data-act="ex" data-ex="' +
+    esc(L() === "en" ? x.en : x.ar) + '">' + esc(L() === "en" ? x.en : x.ar) + "</button>").join("") + "</div>";
+  el.innerHTML = h;
+  const send = $("asksend");
+  if (send) send.addEventListener("click", askSubmit);
+  const box = $("askin");
+  if (box) {
+    box.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); askSubmit(); }
+    });
+    if (S.ask.draft) box.value = S.ask.draft;
+    box.focus();
+  }
+  el.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => askAction(b)));
+  const log = $("asklog");
+  if (log) log.scrollTop = log.scrollHeight;
+}
+
+async function askAction(b) {
+  const act = b.dataset.act;
+  if (act === "ex") { const box = $("askin"); if (box) { box.value = b.dataset.ex; box.focus(); } return; }
+  if (act === "edits") { S.tab = "edits"; renderTabs(); await renderPane(); return; }
+  if (act === "apk") { S.tab = "apk"; renderTabs(); await renderPane(); return; }
+  if (act === "rebuild") { await apkRepack(); return; }
+  const i = parseInt(b.dataset.i, 10);
+  const m = S.ask.log[i];
+  if (!m) return;
+  if (act === "drop") { m.plan = null; m.text = T("تمام، لغيت الطلب.", "Fine, request dropped."); await renderAsk(); return; }
+  if (act === "apply" && m.plan) S.ask.log.splice(i, 1);
+  if (act === "pick") {
+    const ch = (m.choices || []).find((c) => c.op === b.dataset.op);
+    if (!ch) return;
+    m.choices = null;
+    m.text = T("ماشي، ", "Okay, ") + (L() === "en" ? ch.label.en : ch.label.ar);
+    await askBuild({ op: ch.op, params: ch.params }, true);
+    return;
+  }
+  if (act === "apply") {
+    const pl = m.plan;
+    if (!pl || S.ask.busy) return;
+    let sel = null;
+    const s = $("asksel");
+    if (s) sel = s.value;
+    let file = null;
+    const fi = $("askfile");
+    if (pl.needFile) {
+      if (!fi || !fi.files.length) { flash(T("اختار الصورة الأول.", "Choose the image first."), true); return; }
+      file = fi.files[0];
+    }
+    S.ask.busy = true;
+    await renderAsk();
+    let res = null;
+    try { res = await pl.run(sel, file); } catch (e) { res = { ok: false, text: T("التنفيذ وقع: ", "The apply failed: ") + (e && e.message ? e.message : String(e)) }; }
+    S.ask.busy = false;
+    askSay({ text: res.text, actions: res.actions || [{ act: "edits", label: T("شوف التعديلات", "See the edits") }] });
+    await renderAsk();
+    return;
+  }
+}
+
+async function askSubmit() {
+  const box = $("askin");
+  const text = ((box && box.value) || "").trim();
+  if (!text || S.ask.busy) return;
+  S.ask.draft = "";
+  S.ask.log.push({ who: "me", text });
+  await renderAsk();
+  await askRoute(text);
+  await renderAsk();
+}
+
+async function askRoute(text) {
+  const it = ASK.parse(text);
+  if (it.kind === "unknown") {
+    askSay({
+      text: T("مش فاهمة الجملة دي، ومش هخترع حاجة. دي الحاجات اللي بتفهمها — دوس على واحدة تشوف شكلها:",
+        "I did not get that sentence, and I will not invent something. These are the things it understands - tap one to see the shape of it:"),
+      help: true,
+    });
+    return;
+  }
+  if (it.kind === "answer") { askSay({ text: await askAnswer(it.question) }); return; }
+  if (it.kind === "ambiguous") {
+    askSay({ text: T("الجملة دي تنفع لحاجتين. أنهي واحدة؟", "That sentence fits two different things. Which one?"), choices: it.choices });
+    return;
+  }
+  await askBuild(it);
+}
+
+async function askBuild(it, quiet) {
+  if (!quiet) { /* the user line is already in the log */ }
+  S.ask.busy = true;
+  await renderAsk();
+  let out = null;
+  try { out = await askPlan(it.op, it.params || {}); }
+  catch (e) { out = { text: T("حصل خطأ وأنا بجهّز الطلب: ", "Something broke while preparing that: ") + (e && e.message ? e.message : String(e)) }; }
+  S.ask.busy = false;
+  if (!out) return;
+  if (out.plan) askSay({ plan: out.plan });
+  else askSay({ text: out.text });
+}
+
+/* ---- the plan builders: every one either returns a plan card or says why not ---- */
+
+const askEntry = (n) => (S.apk ? S.apk.entries.find((e) => e.name === n) : null);
+/* a 64-bit address, without the 32-bit cut the shared hex() takes */
+const askHex = (n) => ((n >>> 0) === n ? hex(n, 8) : n.toString(16).toUpperCase().padStart(9, "0"));
+const needApk = () => (S.format !== "apk"
+  ? T("العملية دي بتتطبّق على APK. الملف اللي فاتحه مش APK.", "That operation applies to an APK. The file open now is not an APK.")
+  : !S.apk ? T("الأرشيف لسه بيتقرا. ثانية واحدة.", "The archive is still being read. One second.") : null);
+
+function askNotesApk(entry, next) {
+  const out = [];
+  const fits = entry && entry.stored && (!next || next.length === entry.usize);
+  if (fits) out.push(T("المدخل مخزّن مش مضغوط، والتعديل بيقعد في نفس المساحة والـ CRC بيتصلّح.",
+    "The entry is stored, not deflated, and the change fits the same space, so the CRC is fixed in place."));
+  else out.push(T("التعديل بيكبّر المدخل أو المدخل مضغوط، فالأرشيف بيتعاد بناؤه كامل (زرار «أعد بناء الـ APK» في تاب APK).",
+    "The change grows the entry, or the entry is deflated, so the whole archive gets rebuilt (the rebuild button in the APK tab)."));
+  out.push(T("أي تعديل في APK بيكسر التوقيع: لازم توقّعه تاني قبل ما الموبايل يركّبه — مساعد توقيع الـ APK على الرف.",
+    "Any change to an APK breaks its signature: it has to be signed again before a phone installs it - the signing helper is on the shelf."));
+  return out;
+}
+
+/* one zip entry changed: in place when it fits, queued for the rebuild when not */
+async function askPatchEntry(entry, bytes, label) {
+  const orig = await apkEntryBytes(entry);
+  if (bytes.length === orig.length && entry.stored) {
+    const ok = await apkPatchEntry(entry, 0, bytes, label);
+    if (ok) return { ok: true, rebuilt: false };
+  }
+  const before = new Uint8Array(orig);
+  apkCache.set(entry.name, bytes);
+  if (!S.apkPending) S.apkPending = [];
+  S.apkPending = S.apkPending.filter((x) => x.entry.name !== entry.name);
+  S.apkPending.push({ entry, content: bytes, label, oldSize: orig.length });
+  S.edits.push({
+    kind: "struct", label, mode: "apk", entryName: entry.name, snapshot: before,
+    detail: T(entry.name + " · " + fmtSize(orig.length) + " → " + fmtSize(bytes.length) + " · محتاج إعادة بناء وتوقيع",
+      entry.name + " · " + fmtSize(orig.length) + " -> " + fmtSize(bytes.length) + " · needs a rebuild and a signature"),
+    at: Date.now(), undone: false, beforeSize: orig.length, afterSize: bytes.length,
+  });
+  await refreshApkState();
+  renderFileBar();
+  return { ok: true, rebuilt: true };
+}
+
+async function refreshApkState() {
+  if (!S.apk) return;
+  const m = askEntry("AndroidManifest.xml");
+  if (m) {
+    try {
+      const p = APK.parseAxml(await apkEntryBytes(m));
+      if (p) { S.apk.manifest = p; S.apk.manifestXml = p.xml; }
+    } catch (e) { /* an unreadable manifest shows up as one */ }
+  }
+  const a = askEntry("resources.arsc");
+  if (a) { try { S.apk.arsc = APK.parseArscStrings(await apkEntryBytes(a)); } catch (e) { S.apk.arsc = null; } }
+  hashPass().catch(() => {});
+}
+
+function askDone(label, rebuilt) {
+  return {
+    ok: true,
+    text: rebuilt
+      ? T(label + " · اتجهّز. الأرشيف محتاج إعادة بناء: زرار «أعد بناء الـ APK» بينزّل الملف الجديد، وبعدها وقّعه.",
+        label + " · ready. The archive needs a rebuild: the rebuild button saves the new file, then sign it.")
+      : T(label + " · اتطبّق في نفس المساحة، والـ CRC اتصلّح، والتعديل في ليستة التعديل.",
+        label + " · applied in the same space, the CRC is fixed, and the change is in the edits log."),
+    actions: rebuilt
+      ? [{ act: "rebuild", label: T("أعد بناء الـ APK", "Rebuild the APK") }, { act: "edits", label: T("شوف التعديلات", "See the edits") }]
+      : [{ act: "edits", label: T("شوف التعديلات", "See the edits") }],
+  };
+}
+
+/* PE: the version block inside the resources */
+async function peVersionNow() {
+  const res = await ensureRes();
+  if (!res) return null;
+  const vl = RES.versionLeaf(res);
+  if (!vl) return null;
+  const vm = RES.versionModel(RES.parseVersion(vl.bytes));
+  if (!vm || !vm.tables.length) return null;
+  const get = (k) => {
+    for (const t of vm.tables) { const s = t.strings.find((x) => x.key === k); if (s) return s.value; }
+    return "";
+  };
+  return { vm, get };
+}
+
+async function peSetVersion(pairs, fixed) {
+  await materialize();
+  const parsed = parseAny(S.work, S.work.length);
+  const res = RES.parseResources(S.work, parsed.info);
+  if (!res) return { error: T("الملف ده مفيش فيه دليل موارد.", "This file has no resource directory.") };
+  const leaves = RES.leavesOf(res);
+  const vl = leaves.find((l) => l.path[0] === RES.RT.VERSION);
+  if (!vl) return { error: T("مفيش بلوك معلومات نسخة في الملف.", "There is no version block in this file.") };
+  const vm = RES.versionModel(RES.parseVersion(vl.bytes));
+  let changed = 0;
+  vm.tables.forEach((t) => {
+    Object.keys(pairs).forEach((k) => {
+      const cur = t.strings.find((s) => s.key === k);
+      if (cur) { if (cur.value !== pairs[k]) { cur.value = pairs[k]; changed++; } }
+      else if (pairs[k] !== "") { t.strings.push({ key: k, value: pairs[k] }); changed++; }
+    });
+  });
+  if (fixed) {
+    if (vm.fixed.fileVersion.join(".") !== fixed.join(".") || vm.fixed.productVersion.join(".") !== fixed.join(".")) changed++;
+    vm.fixed.fileVersion = fixed;
+    vm.fixed.productVersion = fixed;
+  }
+  if (!changed) return { error: T("مفيش حاجة اتغيّرت.", "Nothing changed.") };
+  vl.bytes = RES.buildVersion(vm);
+  const out = RES.writeResources(S.work, parsed.info, leaves);
+  if (out.error) return { error: T("الموارد مش هتتبني: مفيش مكان كفاية.", "The resources cannot be rebuilt: no room.") };
+  await commitStructural(
+    T("معلومات النسخة", "Version info changed"),
+    T(changed + " حقل · " + (out.mode === "inplace" ? "في نفس المساحة" : "سكشن موارد جديد") + " · الملف " + fmtSize(out.bytes.length),
+      changed + " fields · " + (out.mode === "inplace" ? "in place" : "new resource section") + " · file " + fmtSize(out.bytes.length)),
+    out
+  );
+  return { ok: true };
+}
+
+async function askPlanAppName(p) {
+  const value = String(p.value || "").trim();
+  if (!value) return { text: T("الاسم الجديد إيه؟ اكتب مثلاً: غيّر اسم التطبيق لـ برنامجي", "What is the new name? Write something like: change the app name to MyApp") };
+  if (S.format === "apk") {
+    const bad = needApk(); if (bad) return { text: bad };
+    const ent = S.apk.manifestEntry;
+    if (!ent) return { text: T("مفيش AndroidManifest.xml في الأرشيف.", "There is no AndroidManifest.xml in the archive.") };
+    const scan = ASK.axmlScan(await apkEntryBytes(ent));
+    const app = scan && ASK.axmlFind(scan, "application")[0];
+    const attr = app && ASK.axmlAttr(scan, app, "label");
+    if (!attr) return { text: T("المانيفست مفيش فيه اسم تطبيق (application/@android:label).", "The manifest has no application label.") };
+    if (attr.type === 1) {
+      const arscE = askEntry("resources.arsc");
+      if (!arscE) return { text: T("الاسم محوّل لمورد في resources.arsc، والأرشيف ده مفيش فيه resources.arsc.", "The name points at a resource in resources.arsc, and this archive has none.") };
+      const arsc = await apkEntryBytes(arscE);
+      const hit = ASK.arscResolve(arsc, attr.data);
+      if (!hit || hit.stringIndex < 0) return { text: T("مش لاقي النص اللي الاسم بيشاور عليه في الموارد.", "Could not find the string the label points at in the resources.") };
+      const cur = ASK.arscScan(arsc).strings[hit.stringIndex] || "";
+      const next = ASK.arscSetStrings(arsc, [[hit.stringIndex, value]]);
+      return { plan: {
+        op: "app_name",
+        title: T("تغيير اسم التطبيق", "Change the app name"),
+        target: "resources.arsc · string pool #" + hit.stringIndex + " ← application/@android:label",
+        before: cur, after: value,
+        notes: askNotesApk(arscE, next),
+        run: async () => {
+          if (!next) return { ok: false, text: T("مقدرتش أعيد بناء جدول نصوص الموارد.", "Could not rebuild the resources string pool.") };
+          const r = await askPatchEntry(arscE, next, T("اسم التطبيق: ", "app name: ") + cur + " → " + value);
+          return askDone(T("اسم التطبيق بقى ", "App name is now ") + value, r.rebuilt);
+        },
+      } };
+    }
+    const idx = attr.rawIdx !== 0xffffffff ? attr.rawIdx : attr.data;
+    const cur = scan.strings[idx] || "";
+    const next = ASK.axmlSetStrings(await apkEntryBytes(ent), [[idx, value]]);
+    return { plan: {
+      op: "app_name",
+      title: T("تغيير اسم التطبيق", "Change the app name"),
+      target: "AndroidManifest.xml · application/@android:label · string #" + idx,
+      before: cur, after: value,
+      notes: askNotesApk(ent, next),
+      run: async () => {
+        if (!next) return { ok: false, text: T("مقدرتش أعيد بناء جدول نصوص المانيفست.", "Could not rebuild the manifest string pool.") };
+        const r = await askPatchEntry(ent, next, T("اسم التطبيق: ", "app name: ") + cur + " → " + value);
+        return askDone(T("اسم التطبيق بقى ", "App name is now ") + value, r.rebuilt);
+      },
+    } };
+  }
+  if (S.format === "pe") {
+    const now = await peVersionNow();
+    const cur = now ? now.get("FileDescription") : "";
+    return { plan: {
+      op: "app_name",
+      title: T("تغيير اسم التطبيق (وصف الملف)", "Change the app name (file description)"),
+      target: "PE · version info · FileDescription + ProductName",
+      before: cur || "—", after: value,
+      notes: [T("ده الاسم اللي ويندوز بيعرضه في خصائص الملف وفي شريط المهام.",
+        "This is the name Windows shows in the file properties and the taskbar.")],
+      run: async () => {
+        const r = await peSetVersion({ FileDescription: value, ProductName: value });
+        if (r.error) return { ok: false, text: r.error };
+        return askDone(T("اسم التطبيق بقى ", "App name is now ") + value, false);
+      },
+    } };
+  }
+  return { text: T("تغيير الاسم شغال على APK (اسم التطبيق) وعلى PE (وصف الملف). الملف ده مش واحد منهم.",
+    "Changing the name works on an APK (the app name) and on a PE (the file description). This file is neither.") };
+}
+
+async function askPlanVersion(p, code) {
+  if (S.format === "apk") {
+    const bad = needApk(); if (bad) return { text: bad };
+    const ent = S.apk.manifestEntry;
+    const scan = ent && ASK.axmlScan(await apkEntryBytes(ent));
+    const mf = scan && ASK.axmlFind(scan, "manifest")[0];
+    const attr = mf && ASK.axmlAttr(scan, mf, code ? "versionCode" : "versionName");
+    if (!attr) return { text: T("المانيفست مفيش فيه " + (code ? "versionCode" : "versionName") + ".", "The manifest has no " + (code ? "versionCode" : "versionName") + ".") };
+    if (code) {
+      const val = parseInt(p.value, 10);
+      if (!(val >= 0)) return { text: T("كود النسخة لازم يكون رقم صحيح. اكتب مثلاً: غير كود النسخة ل 42", "The version code has to be a whole number. Write something like: set the version code to 42") };
+      return { plan: {
+        op: "version_code",
+        title: T("تغيير كود النسخة", "Change the version code"),
+        target: "AndroidManifest.xml · manifest/@android:versionCode · 4 bytes at 0x" + hex(attr.off + 16, 6),
+        before: String(attr.data), after: String(val),
+        notes: askNotesApk(ent),
+        run: async () => {
+          const now = await apkEntryBytes(ent);
+          const s2 = ASK.axmlScan(now);
+          const a2 = ASK.axmlAttr(s2, ASK.axmlFind(s2, "manifest")[0], "versionCode");
+          const next = ASK.axmlSetAttrInt(now, a2, val);
+          const r = await askPatchEntry(ent, next, T("كود النسخة: ", "version code: ") + attr.data + " → " + val);
+          return askDone(T("كود النسخة بقى ", "Version code is now ") + val, r.rebuilt);
+        },
+      } };
+    }
+    const value = String(p.value || "").trim();
+    if (!value) return { text: T("النسخة تبقى كام؟ اكتب مثلاً: خلي النسخة 2.4.1", "What should the version be? Write something like: set the version to 2.4.1") };
+    const idx = attr.rawIdx !== 0xffffffff ? attr.rawIdx : attr.data;
+    const cur = scan.strings[idx] || "";
+    const next = ASK.axmlSetStrings(await apkEntryBytes(ent), [[idx, value]]);
+    return { plan: {
+      op: "version_name",
+      title: T("تغيير اسم النسخة", "Change the version name"),
+      target: "AndroidManifest.xml · manifest/@android:versionName · string #" + idx,
+      before: cur, after: value,
+      notes: askNotesApk(ent, next),
+      run: async () => {
+        if (!next) return { ok: false, text: T("مقدرتش أعيد بناء جدول نصوص المانيفست.", "Could not rebuild the manifest string pool.") };
+        const r = await askPatchEntry(ent, next, T("اسم النسخة: ", "version name: ") + cur + " → " + value);
+        return askDone(T("اسم النسخة بقى ", "Version name is now ") + value, r.rebuilt);
+      },
+    } };
+  }
+  if (S.format === "pe") {
+    const now = await peVersionNow();
+    if (!now) return { text: T("مفيش بلوك معلومات نسخة في الملف ده.", "This file has no version block.") };
+    const key = code ? "FileVersion" : "ProductVersion";
+    const cur = now.get(key) || "";
+    const value = String(p.value || "").trim();
+    if (!value) return { text: T("النسخة تبقى كام؟", "What should the version be?") };
+    const nums = value.split(".").map((x) => parseInt(x, 10) || 0).concat([0, 0, 0, 0]).slice(0, 4);
+    return { plan: {
+      op: code ? "version_code" : "version_name",
+      title: code ? T("تغيير رقم النسخة", "Change the file version") : T("تغيير نسخة المنتج", "Change the product version"),
+      target: "PE · version info · " + key + (code ? " + the four fixed numbers" : ""),
+      before: cur || "—", after: value,
+      notes: [T("بيتغيّر النص اللي ويندوز بيعرضه، ولو طلبت الكود بيتغيّر معاه الأربع أرقام الثابتة.",
+        "The text Windows shows changes; asking for the code also sets the four fixed numbers.")],
+      run: async () => {
+        const r = await peSetVersion({ FileVersion: value, ProductVersion: value }, code ? nums : null);
+        if (r.error) return { ok: false, text: r.error };
+        return askDone(T("النسخة بقت ", "Version is now ") + value, false);
+      },
+    } };
+  }
+  return { text: T("النسخة بتتغيّر في APK وفي PE. الملف ده مش واحد منهم.", "Versions change on an APK and on a PE. This file is neither.") };
+}
+
+async function askPlanPerm(p) {
+  const bad = needApk(); if (bad) return { text: bad };
+  const ent = S.apk.manifestEntry;
+  if (!ent) return { text: T("مفيش AndroidManifest.xml في الأرشيف.", "There is no AndroidManifest.xml in the archive.") };
+  const scan = ASK.axmlScan(await apkEntryBytes(ent));
+  const els = scan ? ASK.axmlFind(scan, "uses-permission").concat(ASK.axmlFind(scan, "uses-permission-sdk-23")) : [];
+  const list = els.map((el) => {
+    const a = ASK.axmlAttr(scan, el, "name");
+    const nm = a && a.rawIdx !== 0xffffffff ? scan.strings[a.rawIdx] : a ? scan.strings[a.data] : "";
+    return { el, name: nm || "" };
+  }).filter((x) => x.name);
+  if (!list.length) return { text: T("المانيفست ده مش بيطلب أي إذن.", "This manifest asks for no permissions.") };
+  let picked = list;
+  if (!p.all) {
+    const q = String(p.target || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const tag = String(p.tag || "").toUpperCase();
+    picked = list.filter((x) => {
+      const flat = x.name.toLowerCase().replace(/[^a-z0-9]/g, "");
+      return (q && flat.indexOf(q) >= 0) || (tag && x.name.toUpperCase().indexOf(tag) >= 0);
+    });
+    if (!picked.length) {
+      return { text: T("المانيفست مفيش فيه إذن بالاسم ده. اللي فيه: " + list.slice(0, 10).map((x) => x.name).join("، "),
+        "The manifest has no permission by that name. It has: " + list.slice(0, 10).map((x) => x.name).join(", ")) };
+    }
+  }
+  const names = picked.map((x) => x.name);
+  return { plan: {
+    op: "perm_remove",
+    title: T("شيل " + names.length + " إذن من المانيفست", "Remove " + names.length + " permission(s) from the manifest"),
+    target: "AndroidManifest.xml · uses-permission × " + names.length,
+    before: names.join("، "),
+    after: T("مش موجود", "gone"),
+    notes: askNotesApk(ent),
+    choices: names.length > 1 ? names.map((n) => ({ id: n, label: n })) : null,
+    run: async (sel) => {
+      const keep = sel ? picked.filter((x) => x.name === sel) : picked;
+      let bytes = await apkEntryBytes(ent);
+      let dropped = 0;
+      for (const it of keep) {
+        const s2 = ASK.axmlScan(bytes);
+        const again = s2 ? ASK.axmlFind(s2, "uses-permission").concat(ASK.axmlFind(s2, "uses-permission-sdk-23")) : [];
+        const hit = again.find((el) => {
+          const a = ASK.axmlAttr(s2, el, "name");
+          const nm = a && a.rawIdx !== 0xffffffff ? s2.strings[a.rawIdx] : a ? s2.strings[a.data] : "";
+          return nm === it.name;
+        });
+        if (!hit) continue;
+        const next = ASK.axmlDropElement(bytes, hit);
+        if (!next) break;
+        bytes = next;
+        dropped++;
+      }
+      if (!dropped) return { ok: false, text: T("مقدرتش أشيل الإذن من المانيفست.", "Could not drop that permission from the manifest.") };
+      const r = await askPatchEntry(ent, bytes, T("شيل إذن: ", "permission removed: ") + keep.map((x) => x.name).join(", "));
+      return askDone(T("اتشال " + dropped + " إذن", "Removed " + dropped + " permission(s)"), r.rebuilt);
+    },
+  } };
+}
+
+async function askPlanReplace(p) {
+  const from = String(p.from || "");
+  const to = String(p.to || "");
+  if (!from) return { text: T("الكلمة القديمة إيه؟ اكتب مثلاً: بدّل كلمة trial بكلمة full", "What is the old word? Write something like: replace trial with full") };
+  if (!to) return { text: T("تبقى إيه؟ اكتب مثلاً: بدّل كلمة trial بكلمة full", "What should it become? Write something like: replace trial with full") };
+  const hits = [];
+  const add = (where, index, text, entry) => { if (text && text.toLowerCase().indexOf(from.toLowerCase()) >= 0) hits.push({ where, index, text, entry }); };
+
+  if (S.format === "apk") {
+    const bad = needApk(); if (bad) return { text: bad };
+    const mE = S.apk.manifestEntry;
+    if (mE) {
+      const scan = ASK.axmlScan(await apkEntryBytes(mE));
+      if (scan) scan.strings.forEach((t, i) => add("manifest", i, t, mE));
+    }
+    const aE = askEntry("resources.arsc");
+    if (aE) {
+      const scan = ASK.arscScan(await apkEntryBytes(aE));
+      if (scan && scan.pool) scan.pool.strings.forEach((t, i) => add("arsc", i, t, aE));
+    }
+    const dE = S.apk.dex.length ? S.apk.dex[0].entry : null;
+    if (dE) {
+      const dex = APK.parseDex(await apkEntryBytes(dE));
+      if (dex) dex.strings.forEach((t, i) => add("dex", i, t, dE));
+    }
+  } else if (S.format === "pe" || S.format === "elf") {
+    if (!S.strings.length) return { text: T("لسه بجمع نصوص الملف. جرّب تاني بعد ثانية.", "The strings are still being collected. Try again in a second.") };
+    if (to.length > from.length) {
+      return { text: T("النص الجديد أطول من القديم (" + to.length + " حرف مقابل " + from.length + "). البرنامج بيقرا النص من عنوان ثابت، فمينفعش يطول — استخدم كلمة بنفس الطول أو أقصر.",
+        "The new text is longer than the old one (" + to.length + " characters against " + from.length + "). The program reads that text from a fixed address, so it cannot grow - use a word of the same length or shorter.") };
+    }
+    S.strings.forEach((s) => { if (s.text.toLowerCase().indexOf(from.toLowerCase()) >= 0) hits.push({ where: "file", offset: s.offset, text: s.text, kind: s.kind }); });
+  } else {
+    return { text: T("الملف ده مش PE ولا APK، فمفيش نصوص أبدّلها فيه.", "This file is neither a PE nor an APK, so there are no strings to replace.") };
+  }
+
+  if (!hits.length) return { text: T("مش لاقي \"" + from + "\" في نصوص الملف. جرّب كلمة أقصر أو من غير حروف كبيرة.",
+    "I cannot find \"" + from + "\" in the file's strings. Try a shorter word or all lowercase.") };
+  const tooLong = hits.filter((h) => h.where === "dex" && to.length > h.text.length);
+  const ok = hits.filter((h) => !(h.where === "dex" && to.length > h.text.length));
+  if (!ok.length) return { text: T("النص الجديد أطول من القديم، والنص في classes.dex مينفعش يطول — بيقعد في نفس مكانه.",
+    "The new text is longer than the old one, and a string in classes.dex cannot grow - it keeps its slot.") };
+
+  const whereName = (w) => (w === "manifest" ? "AndroidManifest.xml" : w === "arsc" ? "resources.arsc" : w === "dex" ? "classes.dex" : T("نص الملف", "the file"));
+  const groups = {};
+  ok.forEach((h) => { (groups[h.where] = groups[h.where] || []).push(h); });
+
+  return { plan: {
+    op: "string_replace",
+    title: T("تبديل نص", "Replace a string"),
+    target: Object.keys(groups).map((w) => whereName(w) + " ×" + groups[w].length).join(" · "),
+    before: hits.slice(0, 3).map((h) => h.text.slice(0, 60)).join(" | ") + (hits.length > 3 ? " …" : ""),
+    after: to,
+    notes: [
+      T(hits.length + " موضع في الملف. الباقي زي ما هو.", hits.length + " place(s) in the file. The rest stays as it is."),
+    ].concat(tooLong.length ? [T(tooLong.length + " موضع في classes.dex مش هيتغيّر لأن النص الجديد أطول من القديم.",
+      tooLong.length + " place(s) in classes.dex stay as they are because the new text is longer.")] : [])
+      .concat(S.format === "apk" ? askNotesApk(Object.values(groups)[0][0].entry) : []),
+    run: async () => {
+      const done = [];
+      for (const w of Object.keys(groups)) {
+        const list = groups[w];
+        if (w === "file") {
+          for (const h of list) {
+            const span = h.text.length * (h.kind === "utf16" ? 2 : 1);
+            const before = Array.from(await readAt(h.offset, span));
+            const enc2 = [];
+            for (let i = 0; i < to.length; i++) { enc2.push(to.charCodeAt(i)); if (h.kind === "utf16") enc2.push(0); }
+            const after = enc2.concat(new Array(Math.max(0, span - enc2.length)).fill(0));
+            writeBytes(h.offset, Uint8Array.from(after), Uint8Array.from(before));
+            S.edits.push({ offset: h.offset, before, after, at: Date.now(), undone: false });
+          }
+          done.push(T("نص الملف: " + list.length, "file strings: " + list.length));
+        } else if (w === "manifest" || w === "arsc") {
+          const ent = list[0].entry;
+          const now = await apkEntryBytes(ent);
+          const changes = list.map((h) => [h.index, h.text.split(from).join(to)]);
+          const next = w === "manifest" ? ASK.axmlSetStrings(now, changes) : ASK.arscSetStrings(now, changes);
+          if (!next) continue;
+          const r = await askPatchEntry(ent, next, T("تبديل نص في ", "string replaced in ") + whereName(w) + " (" + list.length + ")");
+          done.push(whereName(w) + ": " + list.length);
+          if (r.rebuilt) done.push(T("محتاج إعادة بناء", "needs a rebuild"));
+        } else if (w === "dex") {
+          const ent = list[0].entry;
+          let now = await apkEntryBytes(ent);
+          let n = 0;
+          for (const h of list) {
+            const r = ASK.dexSetString(now, h.index, h.text.split(from).join(to));
+            if (r && r.bytes) { now = r.bytes; n++; }
+          }
+          if (!n) continue;
+          const r2 = await askPatchEntry(ent, ASK.dexFixHeader(now), T("تبديل نص في classes.dex (" + n + ")"));
+          done.push("classes.dex: " + n);
+          if (r2.rebuilt) done.push(T("محتاج إعادة بناء", "needs a rebuild"));
+        }
+      }
+      const needsRebuild = (S.apkPending || []).length > 0;
+      await refreshDerived(true);
+      return askDone(T("النص اتغيّر: ", "String changed: ") + from + " → " + to + " · " + done.join(" · "), needsRebuild && S.format === "apk");
+    },
+  } };
+}
+
+async function askPlanGate(p) {
+  if (S.format !== "pe" && S.format !== "elf") return { text: T("شرط الترخيص بيتقرا من كود PE أو ELF. الملف ده مش منهم — كود APK في classes.dex، شوفه في تاب APK.",
+    "The licence check is read from PE or ELF code. This file is neither - an APK's code is in classes.dex, see the APK tab.") };
+  const out = await sweepCode(GATE_SCOPES[1].bytes, (pr) => setBusy(T("بمسح الكود", "Sweeping the code"), pr.frac, fmtSize(pr.bytesRead)));
+  clearBusy();
+  S.gate = { hits: out.hits, ctxs: out.ctxs, insCount: out.insCount, bytesRead: out.bytesRead, skipped: out.skipped, total: out.total, forBytes: totalSize() };
+  if (!out.hits.length) return { text: T("مفيش نص عن الترخيص أو التجربة أو التفعيل في الملف ده. مفيش حاجة أقلبها.",
+    "There is no licensing, trial or activation text in this file. There is nothing to flip.") };
+  /* a branch near "licence" or "serial" is a better guess than one near
+     "demo" or "nag", so the words are ranked before the first is taken */
+  const RANK = ["licen", "serial", "activat", "expir", "registrat", "subscri", "trial", "evaluat", "days left",
+    "purchase", "upgrade", "unlock", "grace", "demo", "nag"];
+  const rank = (w) => { const k = RANK.indexOf(w); return k < 0 ? RANK.length : k; };
+  let best = null;
+  let bestScore = 99;
+  for (const c of out.ctxs) {
+    const w = decisionWindow(c.ins, c.refIdx);
+    if (w.jccIdx < 0) continue;
+    const j = c.ins[w.jccIdx];
+    const info = jccInfo(j);
+    if (!info || !info.invertible) continue;
+    const h = out.hits.find((x) => x.va === c.va) || out.hits.find((x) => Math.abs(x.va - c.va) < 8);
+    const sc = h ? rank(h.word) : RANK.length;
+    if (sc < bestScore) { bestScore = sc; best = { ctx: c, win: w, j, hit: h }; }
+    if (bestScore === 0) break;
+  }
+  if (!best) return { text: T("لقيت " + out.hits.length + " نص عن الترخيص، بس مفيش فرع قابل للقلب حواليهم في الكود اللي اتقرا. جرّب «كل الكود» من تاب الترخيص.",
+    "Found " + out.hits.length + " licensing strings, but no branch around them that can be safely flipped in the code read. Try \"all code\" from the licensing tab.") };
+  const off = offOfAddr(best.j.address);
+  if (off < 0) return { text: T("مش لاقي بايتات الفرع ده في الملف.", "Those branch bytes are not in this file.") };
+  const before = Array.from(await readAt(off, best.j.size));
+  const hitText = (best.hit || out.hits[0]).text;
+  const showVa = vaOfOffset(off) >= 0 ? vaOfOffset(off) : best.j.address;
+  const mode = p.mode === "flip" ? "flip" : "nop";
+  const after = mode === "nop" ? before.map(() => 0x90) : (() => {
+    const a = before.slice();
+    if (a.length === 2) a[0] = a[0] ^ 1; else a[1] = a[1] ^ 1;
+    return a;
+  })();
+  return { plan: {
+    op: "gate_flip",
+    title: mode === "nop" ? T("شيل الفرع اللي بياخد قرار الترخيص", "Remove the branch that makes the licence decision")
+      : T("اقلب الفرع اللي بياخد قرار الترخيص", "Flip the branch that makes the licence decision"),
+    target: T("عنوان ", "address ") + "0x" + askHex(showVa) + T(" · ملف 0x", " · file 0x") + hex(off, 6) +
+      " · النص: " + hitText.slice(0, 40),
+    before: best.j.mnemonic + " " + (best.j.opStr || "") + " · " + before.map(hex2).join(" "),
+    after: (mode === "nop" ? "nop" : T("الفرع المعاكس", "the opposite branch")) + " · " + after.map(hex2).join(" "),
+    notes: [
+      T("ده الفرع اللي الكود بيوصل بيه لقرار الترخيص بعد ما يقارن. انت اللي بتقلبه، والصفحة بتقولك قبلها وبعدها.",
+        "This is the branch the code reaches the licence decision through after the comparison. You flip it, and the page shows you the before and the after."),
+      T("بعد التعديل: نزّل النسخة من تاب التعديل. لو الملف موقّع رقميًا، التوقيع بيتكسر.",
+        "After the change: download the copy from the edits tab. If the file is digitally signed, the signature breaks."),
+    ],
+    run: async () => {
+      writeBytes(off, Uint8Array.from(after), Uint8Array.from(before));
+      S.edits.push({ offset: off, before, after: after.slice(), at: Date.now(), undone: false });
+      S.gatePrev = null;
+      S.gate = null;
+      await refreshDerived(false);
+      return askDone(T("الفرع اتغيّر عند 0x", "The branch changed at 0x") + askHex(showVa), false);
+    },
+  } };
+}
+
+async function askPlanIcon(p) {
+  if (S.format === "apk") {
+    const bad = needApk(); if (bad) return { text: bad };
+    const scan = ASK.axmlScan(await apkEntryBytes(S.apk.manifestEntry));
+    const app = scan && ASK.axmlFind(scan, "application")[0];
+    const attr = app && ASK.axmlAttr(scan, app, "icon");
+    if (!attr) return { text: T("المانيفست مفيش فيه أيقونة (application/@android:icon).", "The manifest has no application icon.") };
+    let path = "";
+    if (attr.type === 3) path = scan.strings[attr.rawIdx !== 0xffffffff ? attr.rawIdx : attr.data] || "";
+    else if (attr.type === 1) {
+      const arscE = askEntry("resources.arsc");
+      if (arscE) {
+        const hit = ASK.arscResolve(await apkEntryBytes(arscE), attr.data);
+        if (hit && hit.stringIndex >= 0) path = ASK.arscScan(await apkEntryBytes(arscE)).strings[hit.stringIndex] || "";
+      }
+    }
+    if (!path) return { text: T("الأيقونة في المانيفست بتشاور على مورد مش قادر أوصل لاسم الملف بتاعه.",
+      "The icon in the manifest points at a resource whose file name I cannot resolve.") };
+    const base = path.split("/").pop();
+    const targets = S.apk.entries.filter((e) => e.name === path ||
+      (base && e.name.split("/").pop() === base && /^res\//.test(e.name))).filter((e) => /\.(png|webp|jpg)$/i.test(e.name));
+    if (!targets.length) return { text: T("مش لاقي ملفات صورة للأيقونة جوه الأرشيف (الاسم: " + path + ").", "I cannot find the icon image files inside the archive (name: " + path + ").") };
+    return { plan: {
+      op: "icon",
+      title: T("تغيير الأيقونة", "Change the icon"),
+      target: targets.map((e) => e.name).slice(0, 6).join(" · ") + (targets.length > 6 ? " +" + (targets.length - 6) : ""),
+      before: targets.length + T(" ملف", " files"),
+      after: T("الصورة اللي هتختارها", "the image you pick"),
+      needFile: ".png,.webp,.jpg",
+      notes: [
+        T("الصورة بتتحط في مكان الملفات دي بالظبط — نفس الأبعاد أفضل عشان الشكل ما يتبهدلش.",
+          "The image goes exactly where those files are - the same dimensions keep it from looking wrong."),
+        T("لو الصورة بحجم مختلف عن القديمة، الأرشيف بيتعاد بناؤه كامل (زرار «أعد بناء الـ APK»).",
+          "If the image is a different size from the old one, the whole archive gets rebuilt (the rebuild button in the APK tab)."),
+        T("أي تعديل في APK بيكسر التوقيع: لازم توقّعه تاني قبل ما الموبايل يركّبه — مساعد توقيع الـ APK على الرف.",
+          "Any change to an APK breaks its signature: it has to be signed again before a phone installs it - the signing helper is on the shelf."),
+      ],
+      run: async (sel, file) => {
+        if (!file) return { ok: false, text: T("مفيش صورة.", "No image.") };
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (!ASK.pngSize(bytes)) return { ok: false, text: T("الملف ده مش PNG. اختار PNG.", "That file is not a PNG. Choose a PNG.") };
+        let rebuilt = false;
+        for (const e of targets) {
+          const r = await askPatchEntry(e, bytes, T("أيقونة: ", "icon: ") + e.name);
+          rebuilt = rebuilt || r.rebuilt;
+        }
+        return askDone(T("الأيقونة اتغيّرت في " + targets.length + " ملف", "The icon changed in " + targets.length + " file(s)"), rebuilt);
+      },
+    } };
+  }
+  if (S.format === "pe") {
+    const res = await ensureRes();
+    if (!res) return { text: T("الملف ده مفيش فيه موارد، فمفيش أيقونة.", "This file has no resources, so no icon.") };
+    const groups = RES.iconGroups(res);
+    if (!groups.length) return { text: T("مفيش أيقونة في موارد الملف.", "There is no icon in this file's resources.") };
+    const g = groups[0];
+    const sizes = g.images.map((i) => i.w + "×" + i.h).join(" · ");
+    return { plan: {
+      op: "icon",
+      title: T("تغيير الأيقونة", "Change the icon"),
+      target: T("PE · الموارد · أيقونة ID " + g.id + " (" + g.images.length + " مقاس: " + sizes + ")",
+        "PE · resources · icon ID " + g.id + " (" + g.images.length + " sizes: " + sizes + ")"),
+      before: T(g.images.length + " مقاس", g.images.length + " sizes"),
+      after: T("الصورة اللي هتختارها", "the image you pick"),
+      needFile: ".ico,.png",
+      notes: [T("ICO بياخد مقاساته زي ما هي، وPNG بيتحوّل لأيقونة بمقاس واحد.",
+        "An ICO keeps its sizes; a PNG becomes an icon with a single size.")],
+      run: async (sel, file) => {
+        if (!file) return { ok: false, text: T("مفيش صورة.", "No image.") };
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        let images = null;
+        if (ASK.isIco(bytes)) {
+          const ico = RES.parseIco(bytes);
+          if (ico) images = ico.images;
+        } else {
+          const png = ASK.pngSize(bytes);
+          if (png) images = [{ w: png.w, h: png.h, colors: 0, planes: 1, bpp: 32, bytes }];
+        }
+        if (!images || !images.length) return { ok: false, text: T("مقدرتش أقرا الصورة دي كأيقونة. جرّب ICO أو PNG.", "I could not read that as an icon. Try an ICO or a PNG.") };
+        await materialize();
+        const parsed = parseAny(S.work, S.work.length);
+        const res2 = RES.parseResources(S.work, parsed.info);
+        const leaves = RES.leavesOf(res2);
+        const used = leaves.filter((l) => l.path[0] === RES.RT.ICON).map((l) => l.path[1]);
+        let nextId = (used.length ? Math.max.apply(null, used) : 0) + 1;
+        const assigned = images.map((im, i) => ({ ...im, id: i < g.images.length ? g.images[i].id : nextId++ }));
+        assigned.forEach((im) => {
+          const key = [RES.RT.ICON, im.id, g.lang].join("/");
+          const ex = leaves.find((l) => l.path.join("/") === key);
+          if (ex) ex.bytes = im.bytes;
+          else leaves.push({ path: [RES.RT.ICON, im.id, g.lang], codepage: 0, bytes: im.bytes });
+        });
+        const gl = leaves.find((l) => l.path.join("/") === g.path.join("/"));
+        if (!gl) return { ok: false, text: T("مش لاقي مجموعة الأيقونة في الموارد.", "Could not find the icon group in the resources.") };
+        gl.bytes = RES.buildGroup(assigned);
+        const out = RES.writeResources(S.work, parsed.info, leaves);
+        if (out.error) return { ok: false, text: resOutError(out) };
+        await commitStructural(
+          T("استبدال الأيقونة", "Icon replaced"),
+          T("أيقونة " + assigned.length + " مقاس دخلت مكان أيقونة ID " + g.id + " · " + (out.mode === "inplace" ? "في نفس المساحة" : "سكشن موارد جديد") + " · الملف " + fmtSize(out.bytes.length),
+            "Icon set of " + assigned.length + " sizes replaced group ID " + g.id + " · " + (out.mode === "inplace" ? "in place" : "new resource section") + " · file " + fmtSize(out.bytes.length)),
+          out
+        );
+        return askDone(T("الأيقونة اتغيّرت", "The icon changed"), false);
+      },
+    } };
+  }
+  return { text: T("الأيقونة بتتغيّر في APK وفي PE. الملف ده مش واحد منهم.", "Icons change on an APK and on a PE. This file is neither.") };
+}
+
+function askArch() {
+  const i = S.cur || S.info;
+  if (S.format === "pe") return i && i.is64 ? "x64" : "x86";
+  if (S.format === "elf") return i && i.machineName === "x86-64" ? "x64" : i && i.machineName === "ARM64" ? "arm64" : "x86";
+  return "x86";
+}
+
+async function askPlanBytes(p, isNop) {
+  if (S.format === "apk") return { text: T("بايتات الـAPK جوّه مدخلات مضغوطة، والعنوان اللي بتكتبه هنا مش عنوان ملف. nop لتعليمة Dalvik بيتعمل من تاب APK بالضغط على التعليمة نفسها.",
+    "An APK's bytes live inside deflated entries, so an address typed here is not a file address. Nop'ing a Dalvik instruction is done from the APK tab by clicking the instruction.") };
+  if (S.format !== "pe" && S.format !== "elf") return { text: T("العملية دي على ملف PE أو ELF.", "That one is for a PE or an ELF file.") };
+  const addr = p.addr;
+  if (addr === null || addr === undefined) return { text: T("العنوان إيه؟ اكتب مثلاً: اعمل nop عند 0x140001000", "Which address? Write something like: nop at 0x140001000") };
+  const i = S.cur || S.info;
+  let off = -1;
+  if (i && i.imageBase && addr >= i.imageBase) off = offOfAddr(addr);
+  if (off < 0 && addr < totalSize()) off = addr;
+  if (off < 0 || off >= totalSize()) return { text: T("العنوان ده مش جوه الملف.", "That address is outside the file.") };
+
+  if (isNop) {
+    const engine = await import("./re/disasm.js");
+    const buf = await readAt(off, 16);
+    let r = null;
+    try { r = await engine.disassemble(buf, { arch: askArch(), address: i && i.imageBase ? addr : off, offset: 0, count: 1, length: buf.length }); } catch (e) { r = null; }
+    const ins = r && r.instructions && r.instructions[0];
+    if (!ins) return { text: T("محرك التفكيك مقدرش يقرا تعليمة عند العنوان ده.", "The disassembler could not read an instruction at that address.") };
+    const before = Array.from(buf.subarray(0, ins.size));
+    const after = before.map(() => 0x90);
+    return { plan: {
+      op: "nop",
+      title: T("nop على تعليمة", "nop an instruction"),
+      target: "0x" + askHex(i && i.imageBase && addr >= i.imageBase ? addr : ins.address) + T(" · ملف 0x", " · file 0x") + hex(off, 6) + " · " + ins.mnemonic + " " + (ins.opStr || ""),
+      before: before.map(hex2).join(" "), after: after.map(hex2).join(" "),
+      notes: [T("التعليمة بتتمسح من الكود: الكود بيكمّل من اللي بعدها.", "The instruction is wiped: execution carries on with the next one.")],
+      run: async () => {
+        writeBytes(off, Uint8Array.from(after), Uint8Array.from(before));
+        S.edits.push({ offset: off, before, after: after.slice(), at: Date.now(), undone: false });
+        await refreshDerived(false);
+        return askDone(T("التعليمة عند 0x", "The instruction at 0x") + askHex(i && i.imageBase && addr >= i.imageBase ? addr : ins.address) + T(" بقت nop", " is now nop"), false);
+      },
+    } };
+  }
+  const bytes = p.bytes;
+  if (!bytes || !bytes.length) return { text: T("اكتب البايتات بالهيكس، مثلاً: اكتب 90 90 عند 0x1000", "Type the bytes in hex, e.g. write 90 90 at 0x1000") };
+  if (off + bytes.length > totalSize()) return { text: T("التعديل بيعدّي آخر الملف.", "That write runs past the end of the file.") };
+  const before = Array.from(await readAt(off, bytes.length));
+  return { plan: {
+    op: "patch_bytes",
+    title: T("كتابة بايتات", "Write bytes"),
+    target: T("ملف 0x", "file 0x") + hex(off, 6) + (i && i.imageBase && addr >= i.imageBase ? " · VA 0x" + hex(addr, 8) : ""),
+    before: before.map(hex2).join(" "), after: bytes.map(hex2).join(" "),
+    notes: [T("التعديل بيقعد في نفس الطول بالظبط، والباقي زي ما هو.", "The write keeps the exact length; everything else stays as it is.")],
+    run: async () => {
+      writeBytes(off, Uint8Array.from(bytes), Uint8Array.from(before));
+      S.edits.push({ offset: off, before, after: bytes.slice(), at: Date.now(), undone: false });
+      await refreshDerived(false);
+      return askDone(T("البايتات اتكتبت عند 0x", "Bytes written at 0x") + hex(off, 6), false);
+    },
+  } };
+}
+
+async function askAnswer(q) {
+  const size = totalSize();
+  const i = S.cur || S.info;
+  const apkMan = S.format === "apk" && S.apk ? S.apk.manifest : null;
+  if (q === "perms") {
+    if (apkMan) {
+      if (!apkMan.permissions.length) return T("التطبيق ده مش بيطلب أي إذن.", "This app asks for no permissions.");
+      return T("بيطلب " + apkMan.permissions.length + " إذن: ", "It asks for " + apkMan.permissions.length + " permissions: ") + apkMan.permissions.join("، ");
+    }
+    return T("الأذونات بتتقرا من مانيفست APK، والملف ده مش APK. اللي أقدر أقوله: " + (S.format === "pe" ? "ده " + i.kind + " بـ " + i.numSections + " سكشن." : "ملف خام."),
+      "Permissions come from an APK manifest, and this file is not an APK. What I can tell you: " + (S.format === "pe" ? "it is " + i.kind + " with " + i.numSections + " sections." : "it is a raw file."));
+  }
+  if (q === "version") {
+    if (apkMan) return T("النسخة " + (apkMan.versionName || "؟") + " · كود النسخة " + (apkMan.versionCode || "؟"), "Version " + (apkMan.versionName || "?") + " · version code " + (apkMan.versionCode || "?"));
+    if (S.format === "pe") {
+      const now = await peVersionNow();
+      if (now) return T("معلومات النسخة: " + (now.get("FileVersion") || "؟") + " · " + (now.get("ProductName") || ""),
+        "Version info: " + (now.get("FileVersion") || "?") + " · " + (now.get("ProductName") || ""));
+    }
+    return T("مفيش معلومات نسخة في الملف ده.", "There is no version information in this file.");
+  }
+  if (q === "size") {
+    return fmtSize(size) + " · " + size.toLocaleString() + T(" بايت", " bytes") + (S.hash ? " · sha256 " + S.hash.sha256.slice(0, 16) + "…" : "");
+  }
+  if (q === "classes") {
+    if (S.format !== "apk" || !S.apk) return T("الكلاسات بتتقرا من classes.dex في APK.", "Classes are read from an APK's classes.dex.");
+    const cls = S.apk.dex.reduce((n, d) => n + d.classes.length, 0);
+    const mth = S.apk.dex.reduce((n, d) => n + d.methods.length, 0);
+    return T(cls.toLocaleString() + " كلاس و" + mth.toLocaleString() + " دالة في " + S.apk.dex.map((d) => d.name).join(" · "),
+      cls.toLocaleString() + " classes and " + mth.toLocaleString() + " methods in " + S.apk.dex.map((d) => d.name).join(" · "));
+  }
+  if (q === "package") {
+    if (apkMan) return "package: " + apkMan.package + " · " + T("المكوّنات: ", "components: ") + apkMan.components.length +
+      T(" (" + apkMan.components.filter((c) => c.exported === "true").length + " مُصدَّر)", " (" + apkMan.components.filter((c) => c.exported === "true").length + " exported)");
+    return T("اسم الحزمة بيتقرا من مانيفست APK.", "The package name comes from an APK manifest.");
+  }
+  if (q === "sign") {
+    if (S.format !== "apk" || !S.apk) return T("التوقيع بيتقرا من APK.", "Signatures are read from an APK.");
+    const v1 = S.apk.entries.filter((e) => /^META-INF\/.*\.(RSA|DSA|EC|SF)$/i.test(e.name)).map((e) => e.name);
+    let v2 = false;
+    try {
+      const tail = await readAt(Math.max(0, size - 65536), Math.min(65536, size));
+      const needle = "APK Sig Block 42";
+      for (let k = 0; k + needle.length <= tail.length; k++) {
+        let ok = true;
+        for (let m = 0; m < needle.length; m++) if (tail[k + m] !== needle.charCodeAt(m)) { ok = false; break; }
+        if (ok) { v2 = true; break; }
+      }
+    } catch (e) { v2 = false; }
+    if (!v1.length && !v2) return T("الـ APK ده مش موقّع: مفيش توقيع v1 ولا v2.", "This APK is not signed: no v1 and no v2 signature.");
+    return T("موقّع: " + (v1.length ? "v1 (" + v1.length + " ملف في META-INF)" : "من غير v1") + " · " + (v2 ? "v2 موجود" : "v2 مش موجود") +
+      ". أي تعديل بيكسر التوقيع، فلازم توقّعه تاني بعد التعديل.",
+      "Signed: " + (v1.length ? "v1 (" + v1.length + " files in META-INF)" : "no v1") + " · " + (v2 ? "v2 present" : "no v2") +
+      ". Any change breaks the signature, so it has to be signed again after the edit.");
+  }
+  if (q === "contents") {
+    if (S.format === "apk" && S.apk) {
+      const dex = S.apk.dex.length, libs = S.apk.libs.length, res = S.apk.arsc ? S.apk.arsc.strings.length : 0;
+      return T("الأرشيف فيه " + S.apk.entries.length + " مدخل · " + dex + " classes.dex · " + libs + " مكتبة .so · " + res + " نص في resources.arsc · مانيفست " + (apkMan ? "مقروء" : "مش مقروء"),
+        "The archive has " + S.apk.entries.length + " entries · " + dex + " classes.dex · " + libs + " .so libraries · " + res + " resources.arsc strings · manifest " + (apkMan ? "readable" : "unreadable"));
+    }
+    if (S.format === "pe" || S.format === "elf") {
+      return T(i.kind + " · " + i.numSections + " سكشن · نقطة الدخول 0x" + hex(i.entry, i.is64 ? 16 : 8) + " · " + S.strings.length + " نص مقروء",
+        i.kind + " · " + i.numSections + " sections · entry 0x" + hex(i.entry, i.is64 ? 16 : 8) + " · " + S.strings.length + " readable strings");
+    }
+    return T("ملف خام: " + fmtSize(size) + "، مفيش ترويسة معروفة.", "A raw file: " + fmtSize(size) + ", no known header.");
+  }
+  /* what */
+  const lines = [];
+  if (S.format === "apk" && S.apk) {
+    lines.push("APK · " + (apkMan ? apkMan.package + " · " + (apkMan.versionName || "?") : T("مانيفست مش مقروء", "manifest unreadable")));
+    lines.push(T(S.apk.entries.length + " مدخل · " + S.apk.dex.reduce((n, d) => n + d.classes.length, 0) + " كلاس", S.apk.entries.length + " entries · " + S.apk.dex.reduce((n, d) => n + d.classes.length, 0) + " classes"));
+    if (apkMan) lines.push(T(apkMan.permissions.length + " إذن · " + apkMan.components.length + " مكوّن", apkMan.permissions.length + " permissions · " + apkMan.components.length + " components"));
+  } else if (S.format === "pe" || S.format === "elf") {
+    lines.push(i.kind + " · " + i.machineName + (i.subsystemName ? " · " + i.subsystemName : ""));
+    lines.push(T("نقطة الدخول 0x", "entry 0x") + hex(i.entry, i.is64 ? 16 : 8) + T(" · " + i.numSections + " سكشن", " · " + i.numSections + " sections"));
+    lines.push(T("سكاشن قابلة للتنفيذ: " + i.sections.filter((s) => s.exec).length, "executable sections: " + i.sections.filter((s) => s.exec).length));
+  } else lines.push(T("ملف خام من غير ترويسة معروفة.", "A raw file with no known header."));
+  lines.push(fmtSize(size) + " · " + S.name);
+  if (S.hash) lines.push("sha256 " + S.hash.sha256.slice(0, 32) + "…");
+  return lines.join(" · ");
+}
+
+async function askPlan(op, p) {
+  if (op === "app_name") return askPlanAppName(p);
+  if (op === "version_name") return askPlanVersion(p, false);
+  if (op === "version_code") return askPlanVersion(p, true);
+  if (op === "perm_remove") return askPlanPerm(p);
+  if (op === "string_replace") return askPlanReplace(p);
+  if (op === "gate_flip") return askPlanGate(p);
+  if (op === "icon") return askPlanIcon(p);
+  if (op === "nop") return askPlanBytes(p, true);
+  if (op === "patch_bytes") return askPlanBytes(p, false);
+  return { text: T("مش عارف العملية دي.", "I do not know that operation.") };
 }
