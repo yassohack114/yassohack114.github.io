@@ -1270,7 +1270,7 @@ function insTargets(ins) {
 }
 
 /* sweep the executable sections once, in windows the wasm engine can take */
-async function sweepCode(maxBytes) {
+async function sweepCode(maxBytes, onProgress) {
   const engine = await import("./re/disasm.js");
   const i = S.cur || S.info;
   if (!i || !i.sections) return [];
@@ -1279,6 +1279,7 @@ async function sweepCode(maxBytes) {
     : (i.machineName === "x86-64" ? "x64" : i.machineName === "x86" ? "x86" : i.machineName === "ARM64" ? "arm64" : "x86");
   const base = i.imageBase || 0;
   const acc = [];
+  let skipped = 0;
   let budget = maxBytes || 262144;
   const secs = i.sections.filter((s) => s.exec && s.rawSize);
   for (const s of secs) {
@@ -1287,7 +1288,8 @@ async function sweepCode(maxBytes) {
     let off = s.rawPtr;
     const end = s.rawPtr + total;
     let guard = 0;
-    while (off < end && guard++ < 128) {
+    while (off < end && guard++ < 100000) {
+      if (onProgress) onProgress(Math.min(1, (off - s.rawPtr + (total ? 0 : 0)) / Math.max(1, end - s.rawPtr)));
       const len = Math.min(32768, end - off);
       const addr = base + s.va + (off - s.rawPtr);
       let want = Math.max(32, Math.ceil(len / 2));
@@ -1300,22 +1302,34 @@ async function sweepCode(maxBytes) {
           if (want < 16) break;
         }
       }
-      if (!r || !r.instructions.length) break;
+      if (!r || !r.instructions.length) {
+        /* the engine could not decode starting here: step over the byte and
+           keep going, so one bad spot does not cost the rest of the section */
+        skipped += 1;
+        off += 1;
+        if (skipped > 200000) break;
+        continue;
+      }
       r.instructions.forEach((x) => acc.push(x));
       const last = r.instructions[r.instructions.length - 1];
       const used = last.address + last.size - addr;
-      if (used <= 0) break;
+      if (used <= 0) { off += 1; skipped += 1; continue; }
       off += used;
     }
     budget -= total;
   }
+  S.gateSkipped = skipped;
   return acc;
 }
 
 async function startGateAnalysis() {
   const token = (S.gateToken = (S.gateToken || 0) + 1);
   const hits = gateHits();
-  const ins = await sweepCode(262144);
+  S.gateSkipped = 0;
+  const ins = await sweepCode(1048576, (frac) => {
+    const el = $("gatestat");
+    if (el) el.textContent = T("بحلّل الكود… " + Math.round(frac * 100) + "%", "Reading the code... " + Math.round(frac * 100) + "%");
+  });
   if (token !== S.gateToken) return;
   const byTarget = new Map();
   ins.forEach((x, idx) => {
@@ -1339,31 +1353,47 @@ function jccInfo(ins) {
   return { mnemonic: m, invertible };
 }
 
+const FLAG_WRITERS = /^(cmp|test|add|sub|adc|sbb|and|or|xor|inc|dec|neg|shl|shr|sar|sal|rol|ror|rcl|rcr|imul|mul|bt|bts|btr|btc)$/;
+const NO_FLAGS = /^(mov|movabs|lea|push|pop|nop|endbr64|xchg|movzx|movsx|movsxd|cmov\w+|set\w+|cdqe|cwde|cdq|cqo|leave|cltq|bswap|movbe|prefetch\w*)$/;
+
+/* which instruction actually sets the flags this branch reads? */
+function feedsBranch(ins, j) {
+  for (let k = j - 1; k >= Math.max(0, j - 48); k--) {
+    const m = (ins[k].mnemonic || "").toLowerCase();
+    if (m === "ret" || m === "retq" || m === "int3" || m === "ud2" || m === "hlt") return { kind: "none" };
+    if (NO_FLAGS.test(m)) continue;
+    if (!FLAG_WRITERS.test(m)) continue;
+    const ops = (ins[k].opStr || "").replace(/\s+/g, "");
+    const parts = ops.split(",");
+    const zeroing = /^(xor|sub|and)$/.test(m) && parts.length === 2 && parts[0] === parts[1];
+    if (m === "cmp" || m === "test") return { kind: "cmp", idx: k, mnemonic: m };
+    if (zeroing) return { kind: "zero", idx: k, mnemonic: m };
+    return { kind: "flags", idx: k, mnemonic: m };
+  }
+  return { kind: "none" };
+}
+
 /* the comparison that feeds the branch, plus the branch itself */
 function decisionWindow(ins, idx) {
-  /* walk back from the reference: the nearest comparison and the branch it feeds */
-  let cmpIdx = -1, backJcc = -1;
-  for (let j = idx; j >= Math.max(0, idx - 40); j--) {
-    const m = (ins[j].mnemonic || "").toLowerCase();
-    if (m === "ret" || m === "int3" || m === "ud2") break;
-    if (m === "cmp" || m === "test" || m === "sub" || m === "and" || m === "or" || m === "xor") { cmpIdx = j; break; }
-    if (backJcc < 0 && jccInfo(ins[j])) backJcc = j;
-  }
+  /* the branch that governs the reference: nearest conditional jump before it */
   let jccIdx = -1;
-  if (cmpIdx >= 0 && backJcc > cmpIdx) jccIdx = backJcc;
-  if (jccIdx < 0 && cmpIdx >= 0) {
-    for (let j = cmpIdx; j < Math.min(ins.length, cmpIdx + 8); j++) {
-      if (jccInfo(ins[j])) { jccIdx = j; break; }
-    }
+  for (let j = idx; j >= Math.max(0, idx - 60); j--) {
+    if (jccInfo(ins[j])) { jccIdx = j; break; }
+    const m = (ins[j].mnemonic || "").toLowerCase();
+    if (m === "ret" || m === "retq" || m === "int3" || m === "ud2") break;
   }
   if (jccIdx < 0) {
-    for (let j = idx; j < Math.min(ins.length, idx + 40); j++) {
+    for (let j = idx; j < Math.min(ins.length, idx + 60); j++) {
+      const m = (ins[j].mnemonic || "").toLowerCase();
+      if (m === "ret" || m === "retq" || m === "int3" || m === "ud2") break;
       if (jccInfo(ins[j])) { jccIdx = j; break; }
     }
   }
-  const start = Math.max(0, (cmpIdx >= 0 ? cmpIdx : idx) - 6);
-  const end = Math.min(ins.length, (jccIdx >= 0 ? jccIdx : idx) + 7);
-  return { cmpIdx, jccIdx, start, end };
+  const feed = jccIdx >= 0 ? feedsBranch(ins, jccIdx) : { kind: "none" };
+  const anchor = feed.idx !== undefined ? feed.idx : idx;
+  const start = Math.max(0, Math.min(anchor, jccIdx >= 0 ? jccIdx : idx) - 7);
+  const end = Math.min(ins.length, Math.max(anchor, jccIdx >= 0 ? jccIdx : idx) + 8);
+  return { cmpIdx: feed.kind === "cmp" ? feed.idx : -1, flagsIdx: feed.kind === "flags" ? feed.idx : -1, zeroIdx: feed.kind === "zero" ? feed.idx : -1, feedKind: feed.kind, jccIdx, start, end };
 }
 
 function renderGate() {
@@ -1387,7 +1417,8 @@ function renderGate() {
   const hits = S.gate.hits;
   h += '<div class="re-grid">' + kv(T("نصوص ليها علاقة", "Matching strings"), String(hits.length)) +
     kv(T("تعليمات اتقرأت", "Instructions read"), S.gate.ins.length.toLocaleString()) +
-    kv(T("إشارات مباشرة", "Direct references"), String(S.gate.refs.reduce((n, r) => n + r.length, 0))) + "</div>";
+    kv(T("إشارات مباشرة", "Direct references"), String(S.gate.refs.reduce((n, r) => n + r.length, 0))) +
+    kv(T("بايتات مش قابلة للفك", "Undecodable bytes"), String(S.gateSkipped || 0)) + "</div>";
 
   if (!hits.length) {
     h += '<p class="re-note">' + T("مفيش نص فيه كلمة من كلمات الترخيص. جرّب تدوّر بنفسك في تاب النصوص.",
@@ -1434,16 +1465,28 @@ function renderGate() {
       const idx = S.gateRef;
       const w = decisionWindow(S.gate.ins, idx);
       h += '<h3 class="re-h3">' + T("القرار", "The decision") + "</h3>";
-      h += '<p class="re-note">' + T("السطر المعلّم بالأحمر هو المقارنة، واللي بعده هو الفرع اللي بياخد القرار. الفرع ده هو البوابة.",
-        "The marked line is the comparison, the one after it is the branch that decides. That branch is the gate.") + "</p>";
+      if (w.feedKind === "cmp") {
+        h += '<p class="re-note">' + T("السطر المعلّم بالأحمر هو المقارنة اللي بتحدد الأعلام، والفرع اللي بعدها هو اللي بياخد القرار. الفرع ده هو البوابة.",
+          "The red line is the comparison that sets the flags; the branch below it is what makes the decision. That branch is the gate.") + "</p>";
+      } else if (w.feedKind === "flags") {
+        h += '<p class="re-note">' + T("مفيش cmp أو test هنا: الأعلام جاية من العملية الحسابية المعلّمة، والفرع بيقرا نتيجتها.",
+          "No cmp or test here: the flags come from the marked arithmetic, and the branch reads its result.") + "</p>";
+      } else if (w.feedKind === "zero") {
+        h += '<p class="re-note bad">' + T("الفرع ده مش مقارنة: الأعلام جاية من تصفير ثابت (زي xor r,r) قبل الفرع مباشرة، فالفرع بيتقرر على قيمة ثابتة. مش هعلّم حاجة كأنها مقارنة.",
+          "This branch is not a comparison: the flags come from a constant zeroing (xor r,r) right before it, so the branch reads a fixed value. Nothing is marked as a comparison here.") + "</p>";
+      } else {
+        h += '<p class="re-note bad">' + T("مش لاقي تعليمة بتحدد أعلام الفرع ده في النافذة دي. مش هخمّن وأعلّم حاجة غلط — الفرع ظاهر تحت وانت تقدر تقراه وتغيّره.",
+          "No instruction that sets this branch's flags is in this window. I will not guess and mark the wrong row - the branch is shown below and you can read and change it.") + "</p>";
+      }
       h += '<div class="re-scroll"><table class="re-tbl dis"><thead><tr><th>' + T("العنوان", "Address") + "</th><th>" +
         T("البايتات", "Bytes") + "</th><th>" + T("التعليمة", "Instruction") + "</th><th></th></tr></thead><tbody>";
       for (let j = w.start; j < w.end; j++) {
         const x = S.gate.ins[j];
-        const isCmp = j === w.cmpIdx;
+        const isCmp = j === w.cmpIdx || j === w.flagsIdx;
         const isJcc = j === w.jccIdx;
+        const isZero = j === w.zeroIdx;
         const isRef = j === idx;
-        const cls = isJcc ? "gatejcc" : isCmp ? "gatecmp" : isRef ? "gateref" : "";
+        const cls = isJcc ? "gatejcc" : isCmp ? "gatecmp" : isZero ? "gatezero" : isRef ? "gateref" : "";
         h += "<tr class='" + cls + "'><td class='mono dim' dir='ltr'>0x" + hex(x.address, 8) +
           "</td><td class='mono dim' dir='ltr'>" + Array.from(x.bytes).map(hex2).join(" ") +
           "</td><td class='mono ins' dir='ltr'>" + esc(x.mnemonic) + (x.opStr ? " <span class='ops'>" + esc(x.opStr) + "</span>" : "") +
