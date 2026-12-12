@@ -103,7 +103,7 @@
     <div class="re-drop" id="drop">
       <svg class="re-drop__mark" aria-hidden="true"><use href="#skull"/></svg>
       <p class="re-drop__t" data-en="Drop an application here">اسحب التطبيق هنا</p>
-      <p class="re-drop__s" data-en="exe, dll, elf, or any raw file. Up to 64 MB.">exe أو dll أو elf أو أي ملف خام. لحد ٦٤ ميجا.</p>
+      <p class="re-drop__s" data-en="exe, dll, elf, apk, or any raw file. Any size.">exe أو dll أو elf أو apk أو أي ملف خام. أي حجم.</p>
       <input type="file" id="file" hidden>
       <button type="button" class="ink re-cta" id="pick" data-en="Choose a file">اختار ملف</button>
       <p class="re-drop__err" id="dropErr" hidden></p>
@@ -136,6 +136,7 @@
         <button class="re-tab" role="tab" aria-selected="false" data-pane="strings" data-en="Strings">النصوص</button>
         <button class="re-tab" role="tab" aria-selected="false" data-pane="hex" data-en="Hex">الهيكس</button>
         <button class="re-tab" role="tab" aria-selected="false" data-pane="edits" data-en="Edits">التعديل</button>
+        <button class="re-tab" role="tab" aria-selected="false" data-pane="apk" data-en="APK">APK</button>
       </nav>
 
       <div class="re-body">
@@ -148,6 +149,7 @@
         <div class="re-pane" data-pane="strings" id="pane-strings" hidden></div>
         <div class="re-pane" data-pane="hex" id="pane-hex" hidden></div>
         <div class="re-pane" data-pane="edits" id="pane-edits" hidden></div>
+        <div class="re-pane" data-pane="apk" id="pane-apk" hidden></div>
       </div>
       <p class="re-lastdl" id="lastdl" dir="ltr"></p>
     </div>
