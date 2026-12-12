@@ -138,6 +138,8 @@ class R {
 
 /* ---------------- PE ---------------- */
 
+import * as RES from "./re/resources.js";
+
 const MACHINE = { 0x14c: "x86", 0x8664: "x86-64", 0x1c0: "ARM", 0xaa64: "ARM64", 0x200: "IA64", 0x1c4: "ARMv7" };
 const SUBSYS = { 1: "NATIVE", 2: "GUI", 3: "CUI", 7: "EFI", 9: "WINCE", 10: "EFI-GUI" };
 const PE_MAGIC = { 0x10b: "PE32", 0x20b: "PE32+" };
@@ -236,14 +238,14 @@ export function parsePE(bytes) {
         if (!val) break;
         const ordFlag = is64 ? 0x8000000000000000 : 0x80000000;
         if (is64 ? val >= ordFlag : (val & 0x80000000)) {
-          funcs.push({ name: "#" + (val & 0xffff), ordinal: true });
+          funcs.push({ name: "#" + (val & 0xffff), ordinal: true, off: tOff });
         } else {
           const hintOff = out.rvaToOffset(val);
-          funcs.push({ name: hintOff > 0 ? r.str(hintOff + 2, 256) : "?", ordinal: false });
+          funcs.push({ name: hintOff > 0 ? r.str(hintOff + 2, 256) : "?", ordinal: false, off: hintOff });
         }
         tOff += step;
       }
-      out.imports.push({ dll, funcs });
+      out.imports.push({ dll, dllOff: nameOff, funcs });
       off += 20;
     }
   }
@@ -253,11 +255,26 @@ export function parsePE(bytes) {
     const o = out.rvaToOffset(expDir.rva);
     if (o > 0 && r.has(o, 40)) {
       const nNames = r.u32(o + 24), namesRva = r.u32(o + 32), base = r.u32(o + 16);
+      const nFuncs = r.u32(o + 20), eatRva = r.u32(o + 28);
+      const named = new Map();
       let nOff = out.rvaToOffset(namesRva);
-      for (let i = 0; i < Math.min(nNames, 2048) && nOff > 0; i++) {
+      for (let i = 0; i < Math.min(nNames, 8192) && nOff > 0; i++) {
         const nr = r.u32(nOff + i * 4);
         const so = out.rvaToOffset(nr);
-        if (so > 0) out.exports.push({ name: r.str(so, 256), index: base + i });
+        const ordIdx = r.u16(nOff + nNames * 4 + i * 2);
+        if (so > 0) named.set(ordIdx, { name: r.str(so, 256), off: so });
+      }
+      const eatOff = out.rvaToOffset(eatRva);
+      for (let i = 0; i < Math.min(nFuncs, 8192) && eatOff > 0; i++) {
+        const fnRva = r.u32(eatOff + i * 4);
+        const nm = named.get(i);
+        out.exports.push({
+          name: nm ? nm.name : "#" + (base + i),
+          ordinal: base + i,
+          off: nm ? nm.off : -1,
+          rva: fnRva,
+          forward: fnRva >= expDir.rva && fnRva < expDir.rva + expDir.size,
+        });
       }
     }
   }
@@ -350,12 +367,39 @@ export function findStrings(bytes, opts = {}) {
       run.push(b);
     } else {
       if (run.length >= min) {
-        out.push({ offset: start, kind: "ascii", text: String.fromCharCode.apply(null, run) });
-        if (out.length >= limit) return out;
+        const txt = String.fromCharCode.apply(null, run);
+        if (/[A-Za-z0-9]/.test(txt)) {
+          out.push({ offset: start, kind: "ascii", text: txt });
+          if (out.length >= limit) return out;
+        }
       }
       run = [];
     }
   }
+  /* UTF-16LE: printable ASCII characters with a zero high byte */
+  run = [];
+  start = 0;
+  for (let i = 0; i + 1 < bytes.length; i += 2) {
+    const lo = bytes[i], hi = bytes[i + 1];
+    if (hi === 0 && lo >= 0x20 && lo < 0x7f) {
+      if (!run.length) start = i;
+      run.push(lo);
+    } else {
+      if (run.length >= 4) {
+        const txt = String.fromCharCode.apply(null, run);
+        if (/[A-Za-z0-9]/.test(txt)) {
+          out.push({ offset: start, kind: "utf16", text: txt });
+          if (out.length >= limit) break;
+        }
+      }
+      run = [];
+    }
+  }
+  if (run.length >= 4 && out.length < limit) {
+    const tail = String.fromCharCode.apply(null, run);
+    if (/[A-Za-z0-9]/.test(tail)) out.push({ offset: start, kind: "utf16", text: tail });
+  }
+  out.sort((a, b) => a.offset - b.offset);
   return out;
 }
 
@@ -384,22 +428,46 @@ const L = () => (document.documentElement.lang === "en" ? "en" : "ar");
 const T = (ar, en) => (L() === "en" ? en : ar);
 const fmtSize = (n) => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(2) + " MB";
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const shortHex = (arr) => (arr.length <= 12 ? arr.map(hex2).join(" ") : arr.slice(0, 12).map(hex2).join(" ") + " … +" + (arr.length - 12));
 
 const S = {
-  name: "", bytes: null, work: null, format: "bin", info: null,
+  name: "", bytes: null, work: null, format: "bin", info: null, cur: null,
   edits: [], hexPage: 0, tab: "overview", strings: [], strQuery: "", checksumFix: true,
+  res: null, resPick: null, icoNew: null, msgRes: null, strNew: "", verMsg: null,
 };
 
 function bytesChanged() {
   if (!S.bytes) return 0;
   let n = 0;
   const a = S.bytes, b = S.work;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++;
-  return n;
+  const shared = Math.min(a.length, b.length);
+  for (let i = 0; i < shared; i++) if (a[i] !== b[i]) n++;
+  return n + Math.abs(a.length - b.length);
+}
+
+/* re-read everything that depends on the current bytes */
+function refreshDerived() {
+  const parsed = parseAny(S.work);
+  S.cur = parsed.info;
+  if (parsed.info) S.info = parsed.info;
+  S.res = parsed.format === "pe" ? RES.parseResources(S.work, parsed.info) : null;
+  S.strings = findStrings(S.work);
+  const pages = Math.max(1, Math.ceil(S.work.length / PAGE));
+  if (S.hexPage > pages - 1) S.hexPage = pages - 1;
+}
+
+function gotoHex(off) {
+  if (off === undefined || off === null || off < 0) return;
+  S.hexPage = Math.floor(off / PAGE);
+  S.tab = "hex"; renderTabs(); renderPane();
+  setTimeout(() => {
+    const row = document.querySelector('[data-hoff="' + off + '"]');
+    if (row) { row.classList.add("hit"); row.scrollIntoView({ block: "center" }); }
+  }, 40);
 }
 
 function sectionAt(off) {
-  const i = S.info;
+  const i = S.cur || S.info;
   if (!i || !i.sections) return null;
   return i.sections.find((s) => off >= s.rawPtr && off < s.rawPtr + s.rawSize) || null;
 }
@@ -442,6 +510,10 @@ function takeFile(file) {
     S.strQuery = "";
     S.strings = findStrings(bytes);
     S.tab = "overview";
+    S.cur = parsed.info;
+    S.orig = parsed.info;
+    S.res = parsed.format === "pe" ? RES.parseResources(bytes, parsed.info) : null;
+    S.resPick = null; S.icoNew = null; S.msgRes = null; S.verMsg = null; S.strNew = "";
     showDropErr("");
     $("drop").hidden = true;
     $("work").hidden = false;
@@ -475,6 +547,7 @@ function renderTabs() {
 function renderPane() {
   const p = S.tab;
   if (p === "overview") renderOverview();
+  else if (p === "resources") renderResources();
   else if (p === "sections") renderSections();
   else if (p === "imports") renderImports();
   else if (p === "disasm") renderDisasmShell();
@@ -516,9 +589,28 @@ function renderOverview() {
   }
   rows.push(kv(T("الإنتروبي الكلي", "Overall entropy"), entropy(S.bytes).toFixed(3) + " / 8"));
   rows.push(kv(T("النصوص", "Strings"), String(S.strings.length)));
-  el.innerHTML = '<div class="re-grid">' + rows.join("") + "</div>" +
+  const cov = [
+    [T("بيتقرا", "Read"), T("الترويسة والسكاشن والاستيراد والتصدير والموارد والنصوص وكل بايت في الملف.",
+      "The header, sections, imports, exports, resources, strings and every byte in the file.")],
+    [T("بيتعدّل", "Editable"), T("أي بايت في الهيكس، أي نص بنفس طوله أو أقصر، وأي مورد: الأيقونة، معلومات النسخة، وأي عنصر في الشجرة — ولو مكانش في مساحة، الشجرة بتتبني من جديد.",
+      "Any byte in the hex view, any string at equal or shorter length, and any resource: the icon, the version info and every item in the tree - rebuilt when it does not fit the space.")],
+    [T("مش في الملف", "Not in the file"), T("الكود المصدري والسلوك وقت التشغيل. مفيش فك تجميع لسورس، والبرنامج مش بيتشغّل هنا — بس بيتقرا ويتظبط ويتأكد إنه سليم قبل ما ينزل.",
+      "Source code and runtime behaviour. There is no decompilation back to source and the program does not run here - it is read, changed, and checked before it downloads.")],
+  ];
+  let covH = '<div class="re-cov">' + cov.map(([k, v]) => '<div class="re-covr"><span>' + esc(k) + "</span><p>" + esc(v) + "</p></div>").join("") + "</div>";
+  el.innerHTML = '<div class="re-grid">' + rows.join("") + "</div>" + covH +
     '<p class="re-note">' + T("كل الأرقام دي مقروءة من ملفك نفسه، مفيش حاجة مكتوبة جاهزة.",
       "Every number here is read out of your own file. Nothing is canned.") + "</p>";
+}
+
+function secKind(s) {
+  const n = (s.name || "").toLowerCase();
+  if (n.indexOf("rsrc") >= 0) return T("موارد", "resources");
+  if (s.exec) return T("كود", "code");
+  if (n.indexOf("reloc") >= 0) return T("ترحيل", "relocations");
+  if (n.indexOf("data") >= 0 || s.write) return T("بيانات", "data");
+  if (n.indexOf("rdata") >= 0) return T("بيانات ثابتة", "read-only data");
+  return T("بيانات", "data");
 }
 
 function flags(s) {
@@ -545,13 +637,15 @@ function renderSections() {
     "<th>" + T("الاسم", "Name") + "</th><th>VA</th><th>" + T("الحجم", "V.Size") + "</th><th>Raw</th><th>" +
     T("الإنتروبي", "Entropy") + "</th><th></th></tr></thead><tbody>";
   i.sections.forEach((s) => {
-    h += "<tr><td class='nm'>" + esc(s.name) + "</td><td class='mono' dir='ltr'>0x" + hex(s.va, 8) + "</td><td class='mono'>" + fmtSize(s.vsize) +
-      "</td><td class='mono' dir='ltr'>" + s.rawPtr + "</td><td class='mono' dir='ltr'>" + s.entropy.toFixed(2) + bar(s.entropy) + "</td><td class='fl'>" + flags(s) + "</td></tr>";
+    h += "<tr class='re-secrow' data-off='" + s.rawPtr + "'><td class='nm'>" + esc(s.name) +
+      ' <i class="re-tag">' + esc(secKind(s)) + "</i></td><td class='mono' dir='ltr'>0x" + hex(s.va, 8) + "</td><td class='mono'>" + fmtSize(s.vsize) +
+      "</td><td class='mono' dir='ltr'>0x" + hex(s.rawPtr, 6) + "</td><td class='mono' dir='ltr'>" + s.entropy.toFixed(2) + bar(s.entropy) + "</td><td class='fl'>" + flags(s) + "</td></tr>";
   });
   h += "</tbody></table></div>";
-  h += '<p class="re-note">' + T("الإنتروبي قرب 8 معناه بيانات مضغوطة أو مشفّرة. X تنفيذ، W كتابة، R قراءة.",
-    "Entropy near 8 means packed or encrypted data. X is execute, W write, R read.") + "</p>";
+  h += '<p class="re-note">' + T("الإنتروبي قرب 8 معناه بيانات مضغوطة أو مشفّرة. X تنفيذ، W كتابة، R قراءة. اضغط على أي سكشن يوديك لأول بايت فيه في الهيكس.",
+    "Entropy near 8 means packed or encrypted data. X is execute, W write, R read. Click a section to jump to its first byte in the hex tab.") + "</p>";
   el.innerHTML = h;
+  el.querySelectorAll(".re-secrow").forEach((r) => r.addEventListener("click", () => gotoHex(parseInt(r.dataset.off, 10))));
 }
 
 function renderImports() {
@@ -567,16 +661,29 @@ function renderImports() {
   }
   let h = "";
   i.imports.forEach((d) => {
-    h += '<details class="re-imp"><summary><span class="mono">' + esc(d.dll) + "</span><b>" + d.funcs.length + "</b></summary><ul>";
-    d.funcs.forEach((f) => { h += "<li class='mono" + (f.ordinal ? " ord" : "") + "'>" + esc(f.name) + "</li>"; });
+    h += '<details class="re-imp"><summary><button type="button" class="re-jump mono" data-off="' + (d.dllOff >= 0 ? d.dllOff : "") + '">' +
+      esc(d.dll) + "</button><b>" + d.funcs.length + "</b></summary><ul>";
+    d.funcs.forEach((f) => {
+      h += "<li><button type='button' class='re-jump mono" + (f.ordinal ? " ord" : "") + "' data-off='" + (f.off >= 0 ? f.off : "") + "'>" +
+        esc(f.name) + "</button></li>";
+    });
     h += "</ul></details>";
   });
   if (i.exports && i.exports.length) {
     h += '<h3 class="re-h3">' + T("المُصدَّر", "Exports") + " (" + i.exports.length + ")</h3><ul class='re-exp'>";
-    i.exports.slice(0, 200).forEach((e) => { h += "<li class='mono'>" + esc(e.name) + "</li>"; });
+    i.exports.slice(0, 400).forEach((e) => {
+      h += "<li><button type='button' class='re-jump mono' data-off='" + (e.off >= 0 ? e.off : "") + "'>" + esc(e.name) +
+        ' <i class="re-tag" dir="ltr">#' + e.ordinal + "</i>" + (e.forward ? ' <i class="re-tag" dir="ltr">fwd</i>' : "") + "</button></li>";
+    });
     h += "</ul>";
   }
+  h += '<p class="re-note">' + T("اضغط على أي دالة أو DLL يوديك للبايتات بتاعتها في الهيكس.",
+    "Click any function or DLL to jump to its bytes in the hex tab.") + "</p>";
   el.innerHTML = h;
+  el.querySelectorAll(".re-jump").forEach((b) => b.addEventListener("click", () => {
+    const off = parseInt(b.dataset.off, 10);
+    if (!isNaN(off)) gotoHex(off);
+  }));
 }
 
 function renderStrings() {
@@ -586,11 +693,20 @@ function renderStrings() {
   const shown = list.slice(0, 400);
   let h = '<div class="re-strbar"><input id="strq" type="search" value="' + esc(S.strQuery) + '" placeholder="' +
     T("دوّر في النصوص", "Search the strings") + '" data-en-ph="Search the strings" aria-label="' + T("دوّر في النصوص", "Search the strings") + '">' +
-    '<span class="re-count">' + list.length.toLocaleString() + " / " + S.strings.length.toLocaleString() + "</span></div>";
+    '<span class="re-count">' + list.length.toLocaleString() + " / " + S.strings.length.toLocaleString() +
+    " · UTF-16 " + list.filter((x) => x.kind === "utf16").length.toLocaleString() + "</span></div>";
+  const room = q && list.length ? list.reduce((m, x) => Math.min(m, x.text.length), 99999) : 0;
+  h += '<div class="re-repl"><label>' + T("النص الجديد", "Replace with") + ' <input id="strnew" class="mono" dir="ltr" value="' +
+    esc(S.strNew) + '" maxlength="200"></label>' +
+    '<button type="button" class="ink" id="strall"' + (q && list.length ? "" : " disabled") + ">" +
+    T("استبدل الكل (" + Math.min(list.length, 400) + ")", "Replace all (" + Math.min(list.length, 400) + ")") + "</button>" +
+    '<span class="re-count mono">' + (q && list.length ? T("أقصى طول " + room + " حرف", "max " + room + " chars") : T("دوّر الأول", "search first")) + "</span></div>";
+  h += '<p class="re-note" id="strmsg"></p>';
   h += '<div class="re-scroll re-strlist">';
   shown.forEach((s) => {
-    h += '<button type="button" class="re-strow" data-off="' + s.offset + '"><span class="mono dim">0x' + hex(s.offset, 6) +
-      '</span><span class="mono">' + esc(s.text.slice(0, 160)) + "</span></button>";
+    h += '<div class="re-strrow"><button type="button" class="re-strow" data-off="' + s.offset + '"><span class="mono dim">0x' + hex(s.offset, 6) +
+      "</span>" + (s.kind === "utf16" ? '<i class="re-tag" dir="ltr">UTF-16</i>' : "") + '<span class="mono">' + esc(s.text.slice(0, 160)) + "</span></button>" +
+      '<button type="button" class="re-mini" data-srep="' + s.offset + '">' + T("استبدل", "Replace") + "</button></div>";
   });
   h += "</div>";
   if (list.length > shown.length) h += '<p class="re-note">' + T("معروض أول ٤٠٠. ضيّق البحث تشوف الباقي.", "First 400 shown. Narrow the search for the rest.") + "</p>";
@@ -604,6 +720,11 @@ function renderStrings() {
       if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
     });
   }
+  const sn = $("strnew");
+  if (sn) sn.addEventListener("input", () => { S.strNew = sn.value; });
+  const sa = $("strall");
+  if (sa) sa.addEventListener("click", () => applyStringReplace(shown.map((x) => x.offset), S.strNew));
+  el.querySelectorAll("[data-srep]").forEach((b) => b.addEventListener("click", () => applyStringReplace([parseInt(b.dataset.srep, 10)], S.strNew)));
   el.querySelectorAll(".re-strow").forEach((b) => {
     b.addEventListener("click", () => {
       const off = parseInt(b.dataset.off, 10);
@@ -702,10 +823,397 @@ function revertAll() {
 }
 
 function flash(msg, bad) {
-  const h = $("ehint");
-  if (!h) return;
-  h.textContent = msg;
-  h.classList.toggle("bad", !!bad);
+  ["strmsg", "ehint", "resmsg"].forEach((id) => {
+    const h = $(id);
+    if (!h) return;
+    h.textContent = msg;
+    h.classList.toggle("bad", !!bad);
+  });
+}
+
+/* ---- resources ---- */
+
+const RES_ERR = {
+  noresdir: () => T("الملف ده مش فيه دليل موارد.", "This file has no resource directory."),
+  nosection: () => T("مش لاقي سكشن الموارد في الملف.", "The resource section was not found in this file."),
+  noheaderroom: () => T(
+    "جدول السكاشن في الملف ده مليان، مفيش مكان لسكشن جديد. المحرّر مش هيبني ملف نصّه سليم: جرّب تعديل بيمشي في المساحة الموجودة، أو استبدل بمحتوى أصغر.",
+    "This file's section table is full, so there is no room to add a section. The desk will not write a half-built file: try a change that fits the space that already exists, or replace with something smaller."
+  ),
+};
+
+function icoDataUrl(images) {
+  const list = (images || []).filter((i) => i && i.bytes && i.bytes.length);
+  if (!list.length) return "";
+  try {
+    const ico = RES.buildIco(list);
+    let bin = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < ico.length; i += chunk) bin += String.fromCharCode.apply(null, ico.subarray(i, i + chunk));
+    return "data:image/x-icon;base64," + btoa(bin);
+  } catch (e) { return ""; }
+}
+
+function groupImages(g) {
+  return (g.images || []).filter((i) => i.leaf && i.leaf.bytes && i.leaf.bytes.length).map((i) => ({ ...i, bytes: i.leaf.bytes }));
+}
+
+/* every structural change goes through here: log it, swap the bytes, re-read */
+function commitStructural(label, detail, out) {
+  const before = S.work;
+  S.edits.push({
+    kind: "struct", label, detail, at: Date.now(), undone: false,
+    beforeSize: before.length, afterSize: out.bytes.length, snapshot: before,
+    mode: out.mode,
+  });
+  S.work = out.bytes;
+  refreshDerived();
+  S.icoNew = null;
+  S.msgRes = { bad: false, text: detail };
+  renderTabs();
+  renderPane();
+}
+
+function resOutError(out) {
+  const fn = RES_ERR[out.error] || RES_ERR.nosection;
+  return fn();
+}
+
+function renderResources() {
+  const el = $("pane-resources");
+  if (S.format !== "pe") {
+    el.innerHTML = '<p class="re-note">' + T(
+      "الموارد (الأيقونة، معلومات النسخة، المانيفست) بتتقرا من ملفات PE: exe و dll. الملف ده مش PE، فمالوش موارد — بس السكاشن والنصوص والهيكس كلهم موجودين ومتاحين.",
+      "Resources (icon, version info, manifest) come from PE files: exe and dll. This file is not a PE, so it has none - its sections, strings and bytes are all still here."
+    ) + "</p>";
+    return;
+  }
+  if (!S.res) {
+    el.innerHTML = '<p class="re-note">' + T(
+      "الملف ده مفيش فيه دليل موارد: مفيش أيقونة ولا معلومات نسخة ولا مانيفست. تقدر تفتح السكاشن والنصوص والهيكس زي العادة.",
+      "This file has no resource directory: no icon, no version info, no manifest. Its sections, strings and hex are still all here."
+    ) + "</p>";
+    return;
+  }
+
+  const groups = RES.iconGroups(S.res);
+  const leaves = RES.leavesOf(S.res);
+  if (!S.resPick && groups.length) S.resPick = groups[0].id;
+  let h = "";
+
+  if (S.msgRes) {
+    h += '<div class="re-status ' + (S.msgRes.bad ? "bad" : "good") + '"><b>' +
+      (S.msgRes.bad ? T("مش هيحصل", "Not done") : T("اتعمل", "Done")) + "</b><span>" + esc(S.msgRes.text) + "</span></div>";
+  }
+
+  h += '<div class="re-grid">' +
+    kv(T("عناصر الموارد", "Resources"), String(S.res.count)) +
+    kv(T("الأنواع", "Types"), String(S.res.types.length)) +
+    kv("RVA", "0x" + hex(S.res.dirRVA, 8)) +
+    kv(T("حجم الشجرة", "Tree size"), fmtSize(S.res.dirSize)) +
+    "</div>";
+
+  /* ---- icon ---- */
+  h += '<h3 class="re-h3">' + T("الأيقونة", "Icon") + "</h3>";
+  if (!groups.length) {
+    h += '<p class="re-note">' + T("الملف ده مفيش فيه أيقونة أصلاً.", "This file carries no icon at all.") + "</p>";
+  } else {
+    h += '<div class="re-icons">';
+    groups.forEach((g) => {
+      const url = icoDataUrl(groupImages(g));
+      const on = g.id === S.resPick;
+      h += '<button type="button" class="re-icard' + (on ? " on" : "") + '" data-g="' + g.id + '" aria-pressed="' + on + '">' +
+        '<span class="re-iprev">' + (url ? '<img src="' + url + '" alt="">' : '<i class="re-ino"></i>') + "</span>" +
+        "<b>ID " + g.id + "</b>" +
+        '<span class="mono dim">' + [...new Set(g.images.map((i) => i.w + "×" + i.h))].join(" · ") + "</span>" +
+        (on ? '<em class="re-on">' + T("المختارة", "selected") + "</em>" : "") +
+        "</button>";
+    });
+    h += "</div>";
+    h += '<div class="re-resbar">' +
+      '<button type="button" class="ink" id="icoPick">' + T("استبدل الأيقونة بملف ICO", "Replace the icon with an ICO file") + "</button>" +
+      '<input type="file" id="icoFile" accept=".ico,image/x-icon" hidden>' +
+      '<span class="re-count mono">' + T("بيقرا .ico بأي عدد مقاسات", ".ico, any number of sizes") + "</span></div>";
+
+    const g = groups.find((x) => x.id === S.resPick) || groups[0];
+    if (S.icoNew) {
+      const oldUrl = icoDataUrl(groupImages(g));
+      const newUrl = icoDataUrl(S.icoNew.images);
+      const oldBytes = groupImages(g).reduce((n, i) => n + i.bytes.length, 0);
+      const newBytes = S.icoNew.images.reduce((n, i) => n + i.bytes.length, 0);
+      const delta = newBytes - oldBytes;
+      h += '<div class="re-cmp">' +
+        '<div class="re-cmpc"><span class="re-cmpk">' + T("قبل", "Before") + '</span><span class="re-cmpp">' +
+        (oldUrl ? '<img src="' + oldUrl + '" alt="">' : "") + "</span>" +
+        '<span class="mono dim">' + g.images.length + T(" مقاس · ", " sizes · ") + fmtSize(oldBytes) + "</span></div>" +
+        '<div class="re-cmpc"><span class="re-cmpk">' + T("بعد", "After") + '</span><span class="re-cmpp">' +
+        (newUrl ? '<img src="' + newUrl + '" alt="">' : "") + "</span>" +
+        '<span class="mono dim">' + S.icoNew.images.length + T(" مقاس · ", " sizes · ") + fmtSize(newBytes) + "</span></div>" +
+        "</div>";
+      h += '<p class="re-note">' + T(
+        "الفرق " + (delta >= 0 ? "+" : "") + delta + " بايت. " +
+        (delta <= 0
+          ? "هيتركب في نفس المساحة اللي موجودة، مفيش حاجة بتتحرك."
+          : "المساحة الحالية مش كفاية، فالسكشن هيتبني من جديد والملف هيكبر " + fmtSize(Math.abs(delta)) + ". بعد البناء بيتقرا تاني ويتأكد إنه سليم قبل التنزيل."),
+        "Difference " + (delta >= 0 ? "+" : "") + delta + " bytes. " +
+        (delta <= 0
+          ? "It fits the space that is already there; nothing moves."
+          : "That does not fit, so the resource section is rebuilt and the file grows by about " + fmtSize(Math.abs(delta)) + ". It is re-read and checked before you can save.")
+      ) + "</p>";
+      h += '<div class="re-resbar"><button type="button" class="ink" id="icoApply">' + T("طبّق الأيقونة", "Apply the icon") + "</button>" +
+        '<button type="button" class="re-mini" id="icoCancel">' + T("إلغاء", "Cancel") + "</button></div>";
+    }
+  }
+
+  /* ---- version info ---- */
+  const vl = RES.versionLeaf(S.res);
+  h += '<h3 class="re-h3">' + T("معلومات النسخة", "Version info") + "</h3>";
+  if (!vl) {
+    h += '<p class="re-note">' + T("الملف ده مفيش فيه بلوك معلومات نسخة.", "This file carries no version block.") + "</p>";
+  } else {
+    const vm = RES.versionModel(RES.parseVersion(vl.bytes));
+    const keys = [];
+    RES.VERSION_ORDER.forEach((k) => keys.push(k));
+    vm.tables.forEach((t) => t.strings.forEach((s) => { if (keys.indexOf(s.key) < 0) keys.push(s.key); }));
+    h += '<p class="re-note">' + T(
+      "الحقول اللي بتظهر في خصائص الملف في ويندوز. اللي مكتوب جانبه «مش موجود» مش موجود في الملف، ولو كتبت فيه بيتضاف.",
+      "These are the fields Windows shows in the file properties. A field marked absent is not in the file; type in it and it is added."
+    ) + "</p>";
+    h += '<div class="re-vform">';
+    keys.forEach((k) => {
+      const cur = (vm.tables[0].strings.find((s) => s.key === k) || {}).value;
+      const present = vm.tables.some((t) => t.strings.some((s) => s.key === k));
+      h += '<label class="re-vrow"><span>' + esc(k) +
+        (present ? "" : ' <i class="re-tag">' + T("مش موجود", "absent") + "</i>") + "</span>" +
+        '<input class="mono" data-vk="' + esc(k) + '" dir="ltr" value="' + esc(cur === undefined ? "" : cur) + '"></label>';
+    });
+    h += "</div>";
+    const fv = vm.fixed.fileVersion, pv = vm.fixed.productVersion;
+    h += '<div class="re-vfix"><span>' + T("رقم نسخة الملف", "File version") + '</span><span class="re-vnums" dir="ltr">' +
+      fv.map((n, i) => '<input class="mono" id="fv' + i + '" value="' + n + '" inputmode="numeric" maxlength="5">').join("") +
+      '</span><span>' + T("رقم نسخة المنتج", "Product version") + '</span><span class="re-vnums" dir="ltr">' +
+      pv.map((n, i) => '<input class="mono" id="pv' + i + '" value="' + n + '" inputmode="numeric" maxlength="5">').join("") +
+      "</span></div>";
+    h += '<div class="re-resbar"><button type="button" class="ink" id="verApply">' + T("طبّق معلومات النسخة", "Apply the version info") + "</button>" +
+      '<span class="re-count mono">' + T("لو النص طال، الشجرة بتتبني من جديد تلقائي", "longer text rebuilds the tree automatically") + "</span></div>";
+  }
+
+  /* ---- every leaf ---- */
+  h += '<h3 class="re-h3">' + T("كل الموارد", "Every resource") + "</h3>";
+  h += '<div class="re-scroll"><table class="re-tbl"><thead><tr><th>' + T("النوع", "Type") + "</th><th>" +
+    T("الاسم / ID", "Name / ID") + "</th><th>" + T("اللغة", "Lang") + "</th><th>" + T("الحجم", "Size") + "</th><th>" +
+    T("الموقع", "Offset") + "</th><th></th></tr></thead><tbody>";
+  leaves.forEach((l, i) => {
+    h += "<tr><td class='nm'>" + esc(RES.typeName(l.path[0])) + "</td><td class='mono' dir='ltr'>" + esc(String(l.path[1])) +
+      "</td><td class='mono'>" + l.path[2] + "</td><td class='mono'>" + fmtSize(l.bytes.length) +
+      "</td><td class='mono' dir='ltr'>" + (l.offset >= 0 ? "0x" + hex(l.offset, 6) : "—") + "</td><td class='fl'>" +
+      '<button type="button" class="re-mini" data-lview="' + i + '">' + T("عرض", "View") + "</button>" +
+      '<button type="button" class="re-mini" data-lrep="' + i + '">' + T("استبدال", "Replace") + "</button>" +
+      '<button type="button" class="re-mini" data-lexp="' + i + '">' + T("تنزيل", "Save") + "</button></td></tr>";
+  });
+  h += "</tbody></table></div>";
+  h += '<input type="file" id="leafFile" hidden>';
+  h += '<p class="re-note">' + T(
+    "«عرض» بياخدك للبايتات في الهيكس. «استبدال» بيحط مكان المحتوى ده أي ملف تختاره — لو أكبر من المساحة، الشجرة بتتبني من جديد والملف بيتقرا تاني.",
+    "View jumps to those bytes in the hex tab. Replace puts any file you pick in that resource's place - if it is bigger than the space, the tree is rebuilt and the file is re-read."
+  ) + "</p>";
+
+  el.innerHTML = h;
+
+  el.querySelectorAll("[data-g]").forEach((b) => b.addEventListener("click", () => {
+    S.resPick = parseInt(b.dataset.g, 10);
+    S.icoNew = null;
+    renderResources();
+  }));
+  const pick = $("icoPick");
+  if (pick) pick.addEventListener("click", () => $("icoFile").click());
+  const icoFile = $("icoFile");
+  if (icoFile) icoFile.addEventListener("change", () => {
+    const f = icoFile.files[0];
+    if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      const ico = RES.parseIco(new Uint8Array(rd.result));
+      if (!ico) { S.msgRes = { bad: true, text: T("الملف ده مش .ico سليم.", "That file is not a valid .ico.") }; renderResources(); return; }
+      S.icoNew = { name: f.name, images: ico.images };
+      S.msgRes = null;
+      renderResources();
+    };
+    rd.readAsArrayBuffer(f);
+  });
+  const cancel = $("icoCancel");
+  if (cancel) cancel.addEventListener("click", () => { S.icoNew = null; renderResources(); });
+  const applyIco = $("icoApply");
+  if (applyIco) applyIco.addEventListener("click", applyIcon);
+  const applyVer = $("verApply");
+  if (applyVer) applyVer.addEventListener("click", applyVersion);
+
+  el.querySelectorAll("[data-lview]").forEach((b) => b.addEventListener("click", () => {
+    const l = leaves[parseInt(b.dataset.lview, 10)];
+    if (l && l.offset >= 0) gotoHex(l.offset);
+  }));
+  el.querySelectorAll("[data-lexp]").forEach((b) => b.addEventListener("click", () => {
+    const l = leaves[parseInt(b.dataset.lexp, 10)];
+    if (!l) return;
+    const name = RES.typeName(l.path[0]).toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-" + l.path[1] + "-" + l.path[2] + ".bin";
+    const blob = new Blob([l.bytes], { type: "application/octet-stream" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  }));
+  el.querySelectorAll("[data-lrep]").forEach((b) => b.addEventListener("click", () => {
+    S.leafIdx = parseInt(b.dataset.lrep, 10);
+    const inp = $("leafFile");
+    inp.value = "";
+    inp.click();
+  }));
+  const leafFile = $("leafFile");
+  if (leafFile) leafFile.addEventListener("change", () => {
+    const f = leafFile.files[0];
+    if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => replaceLeaf(S.leafIdx, new Uint8Array(rd.result), f.name);
+    rd.readAsArrayBuffer(f);
+  });
+}
+
+function applyIcon() {
+  if (!S.icoNew || !S.icoNew.images.length) return;
+  const parsed = parseAny(S.work);
+  const res = RES.parseResources(S.work, parsed.info);
+  if (!res) { S.msgRes = { bad: true, text: resOutError({ error: "noresdir" }) }; renderResources(); return; }
+  const groups = RES.iconGroups(res);
+  const g = groups.find((x) => x.id === S.resPick) || groups[0];
+  if (!g) { S.msgRes = { bad: true, text: T("مفيش أيقونة في الملف.", "There is no icon in this file.") }; renderResources(); return; }
+  const leaves = RES.leavesOf(res);
+  const usedIds = leaves.filter((l) => l.path[0] === RES.RT.ICON).map((l) => l.path[1]);
+  let nextId = (usedIds.length ? Math.max.apply(null, usedIds) : 0) + 1;
+  const assigned = S.icoNew.images.map((im, i) => ({ ...im, id: i < g.images.length ? g.images[i].id : nextId++ }));
+  assigned.forEach((im) => {
+    const key = [RES.RT.ICON, im.id, g.lang].join("/");
+    const ex = leaves.find((l) => l.path.join("/") === key);
+    if (ex) ex.bytes = im.bytes;
+    else leaves.push({ path: [RES.RT.ICON, im.id, g.lang], codepage: 0, bytes: im.bytes });
+  });
+  const gl = leaves.find((l) => l.path.join("/") === g.path.join("/"));
+  gl.bytes = RES.buildGroup(assigned);
+  const out = RES.writeResources(S.work, parsed.info, leaves);
+  if (out.error) { S.msgRes = { bad: true, text: resOutError(out) }; renderResources(); return; }
+  commitStructural(
+    T("استبدال الأيقونة", "Icon replaced"),
+    T("أيقونة " + assigned.length + " مقاس دخلت مكان أيقونة ID " + g.id + " · " +
+      (out.mode === "inplace" ? "في نفس المساحة" : "سكشن موارد جديد") + " · الملف " + fmtSize(out.bytes.length),
+      "Icon set of " + assigned.length + " sizes replaced group ID " + g.id + " · " +
+      (out.mode === "inplace" ? "in place" : "new resource section") + " · file " + fmtSize(out.bytes.length)),
+    out
+  );
+}
+
+function applyVersion() {
+  const parsed = parseAny(S.work);
+  const res = RES.parseResources(S.work, parsed.info);
+  if (!res) { S.msgRes = { bad: true, text: resOutError({ error: "noresdir" }) }; renderResources(); return; }
+  const leaves = RES.leavesOf(res);
+  const vl = leaves.find((l) => l.path[0] === RES.RT.VERSION);
+  if (!vl) { S.msgRes = { bad: true, text: T("مفيش بلوك معلومات نسخة.", "There is no version block.") }; renderResources(); return; }
+  const vm = RES.versionModel(RES.parseVersion(vl.bytes));
+  const vals = {};
+  document.querySelectorAll("[data-vk]").forEach((inp) => { vals[inp.dataset.vk] = inp.value; });
+  let changed = 0;
+  vm.tables.forEach((t) => {
+    Object.keys(vals).forEach((k) => {
+      const cur = t.strings.find((s) => s.key === k);
+      if (cur) {
+        if (cur.value !== vals[k]) { cur.value = vals[k]; changed++; }
+      } else if (vals[k] !== "") {
+        t.strings.push({ key: k, value: vals[k] });
+        changed++;
+      }
+    });
+  });
+  const fv = [0, 1, 2, 3].map((i) => { const el = $("fv" + i); return el ? Math.max(0, Math.min(65535, parseInt(el.value, 10) || 0)) : vm.fixed.fileVersion[i]; });
+  const pv = [0, 1, 2, 3].map((i) => { const el = $("pv" + i); return el ? Math.max(0, Math.min(65535, parseInt(el.value, 10) || 0)) : vm.fixed.productVersion[i]; });
+  if (fv.join(".") !== vm.fixed.fileVersion.join(".")) changed++;
+  if (pv.join(".") !== vm.fixed.productVersion.join(".")) changed++;
+  if (!changed) { S.msgRes = { bad: true, text: T("مفيش حاجة اتغيّرت.", "Nothing changed.") }; renderResources(); return; }
+  vm.fixed.fileVersion = fv;
+  vm.fixed.productVersion = pv;
+  vl.bytes = RES.buildVersion(vm);
+  const out = RES.writeResources(S.work, parsed.info, leaves);
+  if (out.error) { S.msgRes = { bad: true, text: resOutError(out) }; renderResources(); return; }
+  commitStructural(
+    T("معلومات النسخة", "Version info changed"),
+    T(changed + " حقل اتغيّر · البلوك " + fmtSize(vl.bytes.length) + " · " +
+      (out.mode === "inplace" ? "في نفس المساحة" : "سكشن موارد جديد") + " · الملف " + fmtSize(out.bytes.length),
+      changed + " fields changed · block " + fmtSize(vl.bytes.length) + " · " +
+      (out.mode === "inplace" ? "in place" : "new resource section") + " · file " + fmtSize(out.bytes.length)),
+    out
+  );
+}
+
+function replaceLeaf(idx, newBytes, fileName) {
+  const parsed = parseAny(S.work);
+  const res = RES.parseResources(S.work, parsed.info);
+  if (!res) return;
+  const leaves = RES.leavesOf(res);
+  const l = leaves[idx];
+  if (!l) return;
+  const oldSize = l.bytes.length;
+  l.bytes = newBytes;
+  const out = RES.writeResources(S.work, parsed.info, leaves);
+  if (out.error) { S.msgRes = { bad: true, text: resOutError(out) }; renderResources(); return; }
+  commitStructural(
+    T("استبدال مورد: " + RES.typeName(l.path[0]), "Resource replaced: " + RES.typeName(l.path[0])),
+    T(esc(fileName) + " دخل مكان " + RES.typeName(l.path[0]) + " / " + l.path[1] + " · " + fmtSize(oldSize) + " → " + fmtSize(newBytes.length) +
+      " · " + (out.mode === "inplace" ? "في نفس المساحة" : "سكشن موارد جديد"),
+      esc(fileName) + " replaced " + RES.typeName(l.path[0]) + " / " + l.path[1] + " · " + fmtSize(oldSize) + " -> " + fmtSize(newBytes.length) +
+      " · " + (out.mode === "inplace" ? "in place" : "new resource section")),
+    out
+  );
+}
+
+/* ---- strings: search and replace ---- */
+
+function applyStringReplace(offsets, text) {
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c < 0x20 || c > 0x7e) {
+      flash(T("النص الجديد لازم يكون حروف وأرقام ورموز إنجليزي عادية، بنفس نوع النص اللي في الملف.", "The replacement has to be plain printable ASCII, the same kind of text as in the file."), true);
+      return;
+    }
+  }
+  const targets = offsets.map((o) => S.strings.find((s) => s.offset === o)).filter(Boolean);
+  if (!targets.length) { flash(T("مفيش نص متحدد.", "No string selected."), true); return; }
+  const width = (t) => (t.kind === "utf16" ? 2 : 1);
+  const enc = (t) => {
+    const out = [];
+    for (let i = 0; i < text.length; i++) { out.push(text.charCodeAt(i)); if (width(t) === 2) out.push(0); }
+    return out;
+  };
+  const tooLong = targets.filter((t) => enc(t).length > t.text.length * width(t));
+  if (tooLong.length) {
+    const room = Math.min.apply(null, targets.map((t) => t.text.length));
+    flash(T(
+      "مش هينفع: النص الجديد " + bytes.length + " حرف، وأقصر نص في الاختيار " + room + " حرف. البرنامج بيقرا النص من عنوان ثابت، فمينفعش يطول — الباقي بيتملى أصفار ومش بنقص من غير ما نقول. اختار نص أقصر أو بنفس الطول.",
+      "Not possible: the replacement is " + bytes.length + " characters and the shortest match is " + room + ". The program reads that text from a fixed address, so it cannot grow - the tail is zero-filled and nothing is silently cut. Use a shorter or equal-length replacement."
+    ), true);
+    return;
+  }
+  targets.forEach((t) => {
+    const span = t.text.length * width(t);
+    const before = Array.from(S.work.slice(t.offset, t.offset + span));
+    const encBytes = enc(t);
+    const after = encBytes.concat(new Array(span - encBytes.length).fill(0));
+    after.forEach((v, i) => { S.work[t.offset + i] = v; });
+    S.edits.push({ offset: t.offset, before, after, at: Date.now(), undone: false });
+  });
+  refreshDerived();
+  renderStrings();
+  renderStatus();
+  flash(T("اتغيّر " + targets.length + " نص. راجعهم في تاب التعديل قبل التنزيل.", targets.length + " strings replaced. Check them in the Edits tab before you save."), false);
 }
 
 /* ---- edits ---- */
@@ -720,9 +1228,16 @@ function renderEdits() {
     h += '<div class="re-scroll"><table class="re-tbl"><thead><tr><th>' + T("الموقع", "Offset") + "</th><th>" + T("قبل", "Before") +
       "</th><th>" + T("بعد", "After") + "</th><th>" + T("السكشن", "Section") + "</th><th></th></tr></thead><tbody>";
     S.edits.forEach((e, i) => {
+      if (e.kind === "struct") {
+        h += "<tr class='" + (e.undone ? "undone" : "") + "'><td class='mono' dir='ltr'>" + T("بناء", "rebuild") +
+          "</td><td colspan='2'>" + esc(e.label) + " · " + fmtSize(e.beforeSize) + " → " + fmtSize(e.afterSize) +
+          "</td><td>" + esc(e.detail || "") + "</td><td>" + (e.undone ? T("مرجّع", "undone") :
+          '<button type="button" class="re-mini" data-undo="' + i + '">' + T("رجّع", "Undo") + "</button>") + "</td></tr>";
+        return;
+      }
       const sec = sectionAt(e.offset);
       h += "<tr class='" + (e.undone ? "undone" : "") + "'><td class='mono' dir='ltr'>0x" + hex(e.offset, 6) + "</td><td class='mono' dir='ltr'>" +
-        e.before.map(hex2).join(" ") + "</td><td class='mono' dir='ltr'>" + e.after.map(hex2).join(" ") + "</td><td>" +
+        shortHex(e.before) + "</td><td class='mono' dir='ltr'>" + shortHex(e.after) + "</td><td>" +
         (sec ? esc(sec.name) : "—") + "</td><td>" + (e.undone ? T("مرجّع", "undone") :
         '<button type="button" class="re-mini" data-undo="' + i + '">' + T("رجّع", "Undo") + "</button>") + "</td></tr>";
     });
@@ -736,7 +1251,18 @@ function renderEdits() {
   el.innerHTML = h;
   $("fixsum").addEventListener("change", (e) => { S.checksumFix = e.target.checked; });
   el.querySelectorAll("[data-undo]").forEach((b) => b.addEventListener("click", () => {
-    const e = S.edits[parseInt(b.dataset.undo, 10)];
+    const idx = parseInt(b.dataset.undo, 10);
+    const e = S.edits[idx];
+    const later = S.edits.slice(idx + 1).some((x) => !x.undone);
+    if (later) { flash(T("فيه تعديلات بعد ده. رجّعها من الآخر الأول.", "There are edits after this one. Undo from the end first."), true); return; }
+    if (e.kind === "struct") {
+      S.work = new Uint8Array(e.snapshot);
+      e.undone = true;
+      refreshDerived();
+      renderEdits(); renderStatus();
+      return;
+    }
+    if (e.offset + e.before.length > S.work.length) { flash(T("التعديل ده مش جوه الملف الحالي.", "That edit no longer fits the current file."), true); return; }
     e.before.forEach((v, i) => { S.work[e.offset + i] = v; });
     e.undone = true;
     renderEdits(); renderStatus();
@@ -748,12 +1274,28 @@ function renderEdits() {
 function verify() {
   const parsed = parseAny(S.work);
   const changed = bytesChanged();
+  const orig = S.orig || S.info;
   const out = { ok: true, changed, parsed, lines: [] };
   if (S.format === "pe") {
     if (parsed.format !== "pe") { out.ok = false; out.lines.push(T("الترويسة بقت غير صالحة: الملف مش PE بعد التعديل.", "The header no longer parses: the file is not a PE any more.")); }
     else {
       out.lines.push(T("PE32 سليم بعد التعديل · ", "Still a valid PE · ") + parsed.info.kind + " · " + parsed.info.numSections + " " + T("سكشن", "sections"));
-      if (parsed.info.entry !== S.info.entry) out.lines.push(T("نقطة الدخول اتغيّرت: 0x", "Entry point changed: 0x") + hex(parsed.info.entry, 8));
+      if (orig && parsed.info.entry !== orig.entry) out.lines.push(T("نقطة الدخول اتغيّرت: 0x", "Entry point changed: 0x") + hex(parsed.info.entry, 8));
+      if (S.res) {
+        const r2 = RES.parseResources(S.work, parsed.info);
+        if (!r2) { out.ok = false; out.lines.push(T("الموارد اختفت بعد التعديل.", "The resources are gone after this edit.")); }
+        else {
+          out.lines.push(T("الموارد: " + r2.count + " عنصر", "Resources: " + r2.count));
+          const gs = RES.iconGroups(r2);
+          if (gs.length) out.lines.push(T("أيقونة: " + gs[0].images.length + " مقاس", "icon: " + gs[0].images.length + " sizes"));
+          const vl = RES.versionLeaf(r2);
+          if (vl) {
+            const vm = RES.versionModel(RES.parseVersion(vl.bytes));
+            if (!vm || !vm.tables.length) { out.ok = false; out.lines.push(T("بلوك معلومات النسخة بقى غير مقروء.", "The version block no longer parses.")); }
+            else out.lines.push(T("إصدار: " + vm.tables[0].strings.length + " حقل", "version: " + vm.tables[0].strings.length + " fields"));
+          }
+        }
+      }
     }
   }
   out.lines.push(T("البايتات المتغيّرة: ", "Bytes changed: ") + changed);
@@ -777,7 +1319,7 @@ function download() {
   }
   let out = new Uint8Array(S.work);
   if (S.format === "pe" && S.checksumFix) {
-    const csOff = S.info.peOffset + 4 + 20 + 64;
+    const csOff = (S.cur || S.info).peOffset + 4 + 20 + 64;
     const sum = peChecksum(out, csOff);
     out[csOff] = sum & 0xff; out[csOff + 1] = (sum >>> 8) & 0xff;
     out[csOff + 2] = (sum >>> 16) & 0xff; out[csOff + 3] = (sum >>> 24) & 0xff;
@@ -823,7 +1365,7 @@ function renderDisasmShell() {
   }
   let h = '<div class="re-disbar"><label>' + T("من", "From") + ' <select id="disat">' +
     targets.map((t, i) => '<option value="' + i + '">' + esc(t.label) + "</option>").join("") + "</select></label>" +
-    '<label>' + T("عدد التعليمات", "Instructions") + ' <select id="discount"><option>40</option><option selected>80</option><option>160</option><option>400</option></select></label>' +
+    '<label>' + T("عدد التعليمات", "Instructions") + ' <select id="discount"><option>40</option><option selected>80</option><option>160</option><option>400</option><option>2000</option><option value="20000">' + T("كل السكشن", "whole section") + "</option></select></label>" +
     '<button type="button" class="ink" id="disgo">' + T("فكّك", "Disassemble") + "</button>" +
     '<span class="re-count mono" id="disver"></span></div>';
   h += '<div id="disout" class="re-disout"><p class="re-note">' + T("المحرك Capstone محوّل لـ WebAssembly، بينزل أول مرة بس لما تضغط فكّك (1.7 ميجا).",
@@ -843,22 +1385,60 @@ async function runDisasm() {
   try {
     const engine = await import("./re/disasm.js");
     const arch = S.format === "pe" ? (S.info.is64 ? "x64" : "x86") : (S.info.machineName === "x86-64" ? "x64" : S.info.machineName === "x86" ? "x86" : S.info.machineName === "ARM64" ? "arm64" : "x86");
-    const res = await engine.disassemble(S.work, {
-      arch, address: t.address, offset: t.offset, count,
-      length: Math.min(t.len || 4096, 65536),
-    });
+    let res;
+    if (count < 2000) {
+      res = await engine.disassemble(S.work, {
+        arch, address: t.address, offset: t.offset, count,
+        length: Math.min(t.len || 4096, 65536),
+      });
+    } else {
+      /* the wasm engine takes a bounded window of bytes per call, so a whole
+         section is walked in windows and the instructions joined up */
+      const CHUNK = 32768;
+      const total = Math.min(t.len || 262144, 262144);
+      let off = t.offset, addr = t.address, guard = 0, version = "";
+      const acc = [];
+      while (acc.length < count && guard++ < 64 && off - t.offset < total) {
+        const len = Math.min(CHUNK, total - (off - t.offset));
+        let want = Math.max(32, Math.min(count - acc.length, Math.ceil(len / 2)));
+        let r = null;
+        for (let attempt = 0; attempt < 6 && !r; attempt++) {
+          try {
+            r = await engine.disassemble(S.work, { arch, address: addr, offset: off, count: want, length: len });
+          } catch (e) {
+            want = Math.floor(want / 2);
+            if (want < 16) break;
+          }
+        }
+        if (!r || !r.instructions.length) break;
+        version = r.version;
+        r.instructions.forEach((i) => acc.push(i));
+        const last = r.instructions[r.instructions.length - 1];
+        const used = last.address + last.size - addr;
+        if (used <= 0) break;
+        off += used;
+        addr += used;
+      }
+      res = { version, arch, instructions: acc };
+    }
     $("disver").textContent = "capstone " + res.version + " · " + res.arch;
     if (!res.instructions.length) {
       out.innerHTML = '<p class="re-note bad">' + T("المحرك مرجّعش تعليمات من المكان ده.", "The engine returned no instructions there.") + "</p>";
       return;
     }
+    const ROWS = 4000;
+    const shown = res.instructions.slice(0, ROWS);
     let h = '<div class="re-scroll"><table class="re-tbl dis"><thead><tr><th>' + T("العنوان", "Address") + "</th><th>" + T("البايتات", "Bytes") + "</th><th>" + T("التعليمة", "Instruction") + "</th></tr></thead><tbody>";
-    res.instructions.forEach((ins) => {
+    shown.forEach((ins) => {
       h += "<tr><td class='mono dim' dir='ltr'>0x" + hex(ins.address, 8) + "</td><td class='mono dim' dir='ltr'>" +
         Array.from(ins.bytes).map(hex2).join(" ") + "</td><td class='mono ins' dir='ltr'>" + esc(ins.mnemonic) +
         (ins.opStr ? " <span class='ops'>" + esc(ins.opStr) + "</span>" : "") + "</td></tr>";
     });
     h += "</tbody></table></div>";
+    if (res.instructions.length > shown.length) {
+      h += '<p class="re-note">' + T("معروض أول " + shown.length + " تعليمة من " + res.instructions.length + ". ضيّق النطاق أو اختار عدد أقل.",
+        "First " + shown.length + " of " + res.instructions.length + " instructions shown. Narrow the range or pick a smaller count.") + "</p>";
+    }
     out.innerHTML = h;
   } catch (err) {
     out.innerHTML = '<p class="re-note bad">' + T("المحرك مشي معطل: ", "The engine failed: ") + esc(err.message) + "</p>";
