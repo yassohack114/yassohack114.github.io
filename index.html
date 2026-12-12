@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FSØC1FØTØUH — أدوات أمن الشبكات</title>
+<meta name="description" content="أدوات أمن الشبكات اللي بعملها بنفسي: تطبيق أبو الفتوح، سكربت كالي، وخطة اختراق الواي فاي. تنزيل مباشر من أي جهاز، من غير حساب ومن غير تتبّع.">
+<meta name="theme-color" content="#060a07">
+<meta property="og:title" content="FSØC1FØTØUH">
+<meta property="og:description" content="أدوات أمن الشبكات في مكان واحد. تنزيل مباشر، من غير حساب ومن غير تتبّع.">
+<meta property="og:type" content="website">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="assets/fonts/mono.woff" as="font" type="font/woff" crossorigin>
+<link rel="preload" href="assets/fonts/display.woff" as="font" type="font/woff" crossorigin>
+<link rel="preload" href="assets/fonts/text.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="skull" viewBox="0 0 24 24">
+    <path d="M12 2.4c-4.8 0-8.2 3.4-8.2 7.7 0 2.5 1.1 4.4 2.7 5.6v3.2c0 1 .8 1.8 1.8 1.8h7.4c1 0 1.8-.8 1.8-1.8v-3.2c1.6-1.2 2.7-3.1 2.7-5.6 0-4.3-3.4-7.7-8.2-7.7z"
+      fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+    <circle cx="8.9" cy="10.1" r="1.45" fill="currentColor"/>
+    <circle cx="15.1" cy="10.1" r="1.45" fill="currentColor"/>
+    <path d="M12 12.3l-1.05 2.1h2.1z" fill="currentColor"/>
+    <path d="M9.3 17.8v2.8M12 17.8v2.8M14.7 17.8v2.8"
+      fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-dl" viewBox="0 0 24 24"><path d="M12 4v10m0 0-3.7-3.7M12 14l3.7-3.7M4.8 17.4v2.4h14.4v-2.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8.4 5.6 18.6 12 8.4 18.4z" fill="currentColor"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9.2 5.4v13.2M14.8 5.4v13.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M17.6 6.2 9.8 12l7.8 5.8z" fill="currentColor"/><path d="M7 6.2v11.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M6.4 6.2 14.2 12l-7.8 5.8z" fill="currentColor"/><path d="M17 6.2v11.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19.4V5.6m0 0-5 5m5-5 5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20.2S4.6 15.6 4.6 10.6A3.9 3.9 0 0 1 12 8.3a3.9 3.9 0 0 1 7.4 2.3c0 5-7.4 9.6-7.4 9.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+  <symbol id="i-up2" viewBox="0 0 24 24"><path d="M12 18.6V5.4m0 0-4.6 4.6M12 5.4l4.6 4.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<!-- atmosphere: fixed layers, all decorative -->
+<div class="bg" aria-hidden="true">
+  <div class="glow glow-green"></div>
+  <div class="glow glow-red"></div>
+  <div class="grid"></div>
+  <div class="scan"></div>
+</div>
+
+<a class="skip" href="index.html#shelf" data-en="Skip to the shelf">تخطى للرف</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="index.html">
+      <svg class="mark" aria-hidden="true"><use href="#skull"/></svg>
+      <span class="wordmark vhs tear" data-text="FSØC1FØTØUH">FS<span class="o">Ø</span>C1F<span class="o">Ø</span>T<span class="o">Ø</span>UH</span>
+    </a>
+    <span class="kicker">Security toolkit</span>
+
+    <div class="idcard">
+      <span class="idcard__pic">
+        <img src="assets/ref/portrait.jpg" alt="" width="38" height="38" loading="eager">
+      </span>
+      <span class="idcard__txt">
+        <b>YASSIN Ø</b>
+        <i data-en="operator">المشغّل</i>
+      </span>
+    </div>
+
+    <div class="osd" dir="ltr" aria-hidden="true">
+      <span class="rec"><i></i>REC</span>
+      <span class="tc" id="tc">00:00:00</span>
+      <span class="sp">SP</span>
+      <span class="dt">DEC.12.2026</span>
+    </div>
+
+    <button class="lang" type="button" aria-label="تبديل اللغة" data-en-aria="Switch language">
+      <span data-lang="ar" class="on" aria-current="true">ع</span>
+      <span data-lang="en" aria-current="false">EN</span>
+    </button>
+  </div>
+</header>
+
+<main>
+
+  <section class="hero">
+    <div class="hero__poster" aria-hidden="true">
+      <img src="assets/ref/mask.jpg" alt="" width="760" height="989" loading="eager">
+    </div>
+
+    <div class="wrap hero__in">
+      <div class="hero__copy">
+        <p class="prompt" dir="ltr" aria-hidden="true"><span class="u">root</span>@<span class="h">fs0c1f0t0uh</span><span class="p">:~$</span> <span class="c">ls tools</span><span class="caret"></span></p>
+        <h1 class="vhs">
+          <span data-en="Network security tools,">أدوات أمن الشبكات،</span><br>
+          <span data-en="in">في</span> <em class="tear" data-text="مكان واحد." data-en="one place.">مكان واحد.</em>
+        </h1>
+        <p class="caption">Direct download // no sign-up // no tracking</p>
+        <p class="lede" data-en="Tools I build myself: read a network, score it, test it. Every file here is ready to download from any device, with no account and no tracking.">أدوات بعملها بنفسي: تقرا الشبكة، وتقيّمها، وتختبرها. كل ملف هنا جاهز للتنزيل من أي جهاز، من غير حساب ومن غير تتبّع.</p>
+        <div class="stats">
+          <div class="stat"><b data-en="13">١٣</b> <span data-en="tools">أدوات</span></div>
+          <div class="stat"><b data-en="15">١٥</b> <span data-en="files">ملفات</span></div>
+          <div class="stat"><span data-en="updated 12 Dec 2026">آخر تحديث ١٢ ديسمبر ٢٠٢٦</span></div>
+        </div>
+      </div>
+
+      <!-- reference 02: the field, framed as the live signal panel -->
+      <aside class="monitor" aria-hidden="true">
+        <div class="monitor__frame">
+          <img class="monitor__img" src="assets/ref/field.jpg" alt="" width="736" height="552">
+          <span class="monitor__scan"></span>
+          <span class="monitor__band"></span>
+          <span class="monitor__glow"></span>
+          <span class="monitor__corner monitor__corner--tl"></span>
+          <span class="monitor__corner monitor__corner--tr"></span>
+          <span class="monitor__corner monitor__corner--bl"></span>
+          <span class="monitor__corner monitor__corner--br"></span>
+          <span class="monitor__osd monitor__osd--tl" dir="ltr">CAM 02</span>
+          <span class="monitor__osd monitor__osd--tr" dir="ltr">SIG ▮▮▮▮▯ 87%</span>
+          <span class="monitor__osd monitor__osd--bl" dir="ltr">CH 09 · SP</span>
+          <span class="monitor__osd monitor__osd--br" dir="ltr"><i class="dotrec"></i>REC</span>
+        </div>
+        <p class="monitor__cap" dir="ltr">SIGNAL // FEED 02 — FIELD, 06:14</p>
+      </aside>
+    </div>
+  </section>
+
+  <!-- reference 01: the WARNING tape, used as the section-break language.
+       This band also carries the operator ident (reference 03). -->
+  <div class="tape tape--a">
+    <span class="tape__tex" aria-hidden="true"></span>
+    <div class="wrap tape__in">
+      <p class="tape__lab" aria-hidden="true" dir="ltr"><span>TAPE 01</span><i></i><span>THE SHELF</span></p>
+      <div class="operator">
+        <span class="operator__pic">
+          <img src="assets/ref/portrait.jpg" alt="" width="64" height="64" loading="lazy">
+          <span class="operator__rec" aria-hidden="true"></span>
+        </span>
+        <span class="operator__txt">
+          <b>YASSIN Ø</b>
+          <i data-en="builds and runs this site">باني الموقع وبشغّله</i>
+        </span>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap">
+
+    <div class="bar glass">
+      <div class="chips" role="group" aria-label="فلترة الرف" data-en-aria="Filter the shelf">
+        <button class="chip" type="button" data-filter="all" aria-pressed="true"><b data-en="01">٠١</b><span data-en="All">الكل</span></button>
+        <button class="chip" type="button" data-filter="win" aria-pressed="false"><b data-en="02">٠٢</b><span data-en="Windows">ويندوز</span></button>
+        <button class="chip" type="button" data-filter="kali" aria-pressed="false"><b data-en="03">٠٣</b><span data-en="Kali">كالي</span></button>
+        <button class="chip" type="button" data-filter="pdf" aria-pressed="false"><b data-en="04">٠٤</b><span data-en="PDF guides">أدلة PDF</span></button>
+        <button class="chip" type="button" data-filter="lab" aria-pressed="false"><b data-en="05">٠٥</b><span data-en="PHANTOM">فانتوم</span></button>
+      </div>
+      <div class="search">
+        <input id="q" type="search" placeholder="ابحث بالاسم" data-en-ph="Search by name" aria-label="ابحث في الرف" data-en-aria="Search the shelf" autocomplete="off">
+      </div>
+    </div>
+
+    <section class="shelf" id="shelf" aria-label="الأدوات" data-en-aria="Tools">
+      <div class="glow-mid" aria-hidden="true"></div>
+
+      <article class="card edge" data-platform="win kali" data-search="ابو الفتوح أبو الفتوح abu el-fotouh fotouh wifi wi-fi security امان أمان شبكات windows ويندوز kali كالي تقرير report">
+        <div class="card-top"><span class="idx" aria-hidden="true" data-en="[01]">[٠١]</span><span class="tick" aria-hidden="true"></span></div>
+        <h2 data-en="Abu El-Fotouh">أبو الفتوح</h2>
+        <p class="desc" data-en="Reads the networks around you without inventing anything, scores each one against security rules, and saves an HTML report of every scan.">بيقرا الشبكات حواليك من غير ما يخترع حاجة، يقيّم كل شبكة بقواعد أمان، ويطلّع تقرير HTML بتاريخ كل مسح.</p>
+        <p class="lab" data-en="runs on">بيشتغل على</p>
+        <ul class="tags">
+          <li class="tag tag-green" data-en="Windows">ويندوز</li>
+          <li class="tag tag-plain" data-en="Kali Linux">كالي لينكس</li>
+          <li class="tag tag-mono">v1.0.0</li>
+          <li class="tag" data-en="11 pages">١١ صفحة</li>
+        </ul>
+        <div class="files">
+          <a class="ink" href="downloads/Abu-El-Fotouh.pyw" download><span data-en="Download the app">نزّل التطبيق</span><span class="sz">181 KB</span></a>
+          <a class="link" href="downloads/Abu-El-Fotouh-Guide-AR.pdf" download data-en="Arabic guide · PDF">الدليل العربي · PDF</a>
+        </div>
+        <p class="fname">Abu-El-Fotouh.pyw</p>
+      </article>
+
+      <article class="card edge" data-platform="kali" data-search="مساعد الواي فاي wifi helper kali كالي سكربت script airmon airodump aireplay python">
+        <div class="card-top"><span class="idx" aria-hidden="true" data-en="[02]">[٠٢]</span><span class="tick" aria-hidden="true"></span></div>
+        <h2 data-en="Wi-Fi Helper">مساعد الواي فاي</h2>
+        <p class="desc" data-en="One script that runs airmon-ng, airodump-ng and aireplay-ng in the right order, so you don't have to keep the commands in your head.">سكربت واحد بيشغّل airmon-ng وairodump-ng وaireplay-ng بالترتيب الصح، فمش محتاج تحفظ الأوامر.</p>
+        <p class="lab" data-en="runs on">بيشتغل على</p>
+        <ul class="tags">
+          <li class="tag tag-plain" data-en="Kali Linux">كالي لينكس</li>
+          <li class="tag tag-mono">Python 3</li>
+          <li class="tag" data-en="2 pages">صفحتين</li>
+        </ul>
+        <div class="files">
+          <a class="ink" href="downloads/wifi_ar.py" download><span data-en="Download the script">نزّل السكربت</span><span class="sz">37 KB</span></a>
+          <a class="link" href="downloads/wifi_ar_README.pdf" download data-en="How to use it · PDF">طريقة الاستخدام · PDF</a>
+        </div>
+        <p class="fname">wifi_ar.py</p>
+      </article>
+
+      <article class="card edge" data-platform="pdf" data-search="خطة اختراق الواي فاي roadmap pentest wifi كالي شريحة ادابتور adapter">
+        <div class="card-top"><span class="idx" aria-hidden="true" data-en="[03]">[٠٣]</span><span class="tick" aria-hidden="true"></span><span class="card__rating" aria-hidden="true"><img src="assets/ref/rating.jpg" alt="" width="320" height="207" loading="lazy"></span></div>
+        <h2 data-en="Wi-Fi Pentesting Roadmap">خطة اختراق الواي فاي</h2>
+        <p class="desc" data-en="34 pages, from the adapter and the chipset up to professional work: the tools still alive in 2026, and the attacks ranked by how well they really work.">٣٤ صفحة من الأدابتور والشريحة لحد الشغل الاحترافي: الأدوات اللي لسه حية في ٢٠٢٦، والهجمات مرتبة بقوتها الحقيقية.</p>
+        <p class="lab" data-en="format">الصيغة</p>
+        <ul class="tags">
+          <li class="tag tag-mono">PDF</li>
+          <li class="tag" data-en="34 pages">٣٤ صفحة</li>
+          <li class="tag tag-green" data-en="Arabic">عربي</li>
+        </ul>
+        <div class="files">
+          <a class="ink" href="downloads/WiFi-Pentesting-Roadmap-AR.pdf" download><span data-en="Download the roadmap">نزّل الخطة</span><span class="sz">417 KB</span></a>
+        </div>
+        <p class="fname">WiFi-Pentesting-Roadmap-AR.pdf</p>
+      </article>
+
+      <!-- reference 10: the Mr Robot poster, as the archive card's reel header -->
+      <article class="card card--art edge" data-platform="zip" data-search="كل حاجة zip ارشيف archive نسخة copy backup">
+        <div class="card__art" aria-hidden="true">
+          <img src="assets/ref/poster.jpg" alt="" width="736" height="434" loading="lazy">
+          <span class="card__art-fade"></span>
+        </div>
+        <div class="card-top"><span class="idx" aria-hidden="true" data-en="[04]">[٠٤]</span><span class="tick" aria-hidden="true"></span></div>
+        <h2 data-en="Everything in one file">كل حاجة في ملف واحد</h2>
+        <p class="desc" data-en="The whole shelf in a single archive, in case you want a copy on your machine or to send it to someone.">الرف كله بملفاته في أرشيف واحد، لو عايز تحتفظ بنسخة على جهازك أو تبعته لحد.</p>
+        <p class="lab" data-en="format">الصيغة</p>
+        <ul class="tags">
+          <li class="tag tag-mono">ZIP</li>
+          <li class="tag tag-plain" data-en="all files">كل الملفات</li>
+        </ul>
+        <div class="files">
+          <a class="ink" href="downloads/all-tools.zip" download><span data-en="Download everything">نزّل كل حاجة</span><span class="sz">690 KB</span></a>
+        </div>
+        <p class="fname">all-tools.zip</p>
+      </article>
+
+      <!-- reference 05: the fsociety mask and the pointing hands, holding the empty slot open -->
+      <article class="card card-empty">
+        <div class="card-empty__art" aria-hidden="true">
+          <img src="assets/ref/fsociety.png" alt="" width="760" height="428" loading="lazy">
+        </div>
+        <span class="plus" aria-hidden="true">+</span>
+        <h2 data-en="Empty slot">خانة فاضية</h2>
+        <p class="desc" data-en="Drop the new file in the downloads folder, copy a card from above and change the name. The three steps are right below.">حط الملف الجديد في فولدر downloads، وانسخ كارت من اللي فوق وغيّر الاسم. الطريقة تحت في ٣ خطوات.</p>
+        <a class="link" href="index.html#add" data-en="How to add a tool">إزاي تضيف أداة</a>
+      </article>
+
+      <!-- reference 03: the white mask is what looks back from an empty search -->
+      <p class="no-results" id="noresults" hidden>
+        <img class="no-results__art" src="assets/ref/mask-white.jpg" alt="" width="420" height="491" loading="lazy">
+        <span data-en="Nothing matches that name. Try another word, or pick All.">مفيش حاجة بالاسم ده. جرّب كلمة تانية أو اختار الكل.</span>
+      </p>
+
+    </section>
+  </div>
+
+  <!-- references 12 and 13: the passage that used to be empty between the shelf
+       and the deck. The mask-over-face fades in off the edge of the page; the ink
+       spine is the rule that divides the two sections. Neither is framed or captioned. -->
+  <div class="brk" aria-hidden="true">
+    <span class="brk__art"></span>
+    <span class="brk__spine"></span>
+  </div>
+
+  <!-- PHANTOM LAB: the malware research framework, eight modules and the full kit -->
+  <section class="lab" id="lab" aria-label="معمل فانتوم" data-en-aria="PHANTOM LAB">
+    <div class="wrap lab__head">
+      <div>
+        <p class="lab__kick" dir="ltr"><span class="dotrec"></span>PHANTOM LAB <i>/</i> 8 MODULES <i>/</i> STDLIB ONLY</p>
+        <h2 class="lab__title" data-en="PHANTOM LAB">معمل فانتوم</h2>
+      </div>
+      <p class="lab__sub" data-en="Eight modules, one console, standard library only, and a self-test that runs all of them.">تمانية وحدات، كونسول واحد، مكتبة بايثون القياسية بس، واختبار ذاتي بيشغّلهم كلهم.</p>
+    </div>
+    <div class="wrap lab__grid">
+      <article class="card card--lab edge" data-platform="lab win" data-search="الهندسة العكسية هندسة عكسية reverse engineering disassembler تفكيك دوال call graph نصوص strings x86 x64 phantom re">
+        <div class="card-top"><span class="idx" aria-hidden="true" data-en="[01]">[٠١]</span><span class="tick" aria-hidden="true"></span><span class="lab__tag" dir="ltr">BINARY // RE</span></div>
+        <h2 data-en="Reverse Engineering">الهندسة العكسية</h2>
+        <p class="desc" data-en="A real x86/x64 disassembler, function and call-graph recovery, and strings with the code that references them.">تفكيك x86/x64 حقيقي، استخراج الدوال وخريطة الاستدعاءات، والنصوص مع مكان استخدامها في الكود.</p>
+        <div class="files">
+          <a class="ink" href="downloads/phantom-re.py" download><span data-en="Download the module">نزّل الوحدة</span><span class="sz">126 KB</span></a>
+        </div>
+        <p class="fname">phantom-re.py</p>
+      </article>
+      <article class="card card--lab edge" data-platform="lab win" data-search="تحليل البرمجيات الخبيثة مالوير malware analysis triage ساكن static بصمات hashes entropy عشوائية packer imports ioc phantom">
+        <div class="card-top"><span class="idx" aria-hidden="true" data-en="[02]">[٠٢]</span><span class="tick" aria-hidden="true"></span><span class="lab__tag" dir="ltr">TRIAGE // STATIC</span></div>
+        <h2 data-en="Malware Analysis">تحليل البرمجيات الخبيثة</h2>
+        <p class="desc" data-en="Full static triage: hashes, per-section entropy, packer and compiler hints, risky imports and IOCs, with a scored verdict and its reasons.">فحص ساكن كامل للملف: بصمات، عشوائية كل قسم، آثار ضغط ومترجم، استيرادات خطرة ومؤشرات شبكة، مع حكم مُقيَّم بأسبابه.</p>
+        <div class="files">
+          <a class="ink" href="downloads/phantom-malware.py" download><span data-en="Download the module">نزّل الوحدة</span><span class="sz">138 KB</span></a>
+        </div>
+        <p class="fname">phantom-malware.py</p>
+      </article>
+      <article class="card card--lab edge" data-platform="lab win" data-search="أبحاث الحمل بيلود payload research decode base64 hex gzip xor مفتاح key تشفير stager phantom">
+        <div class="card-top"><span class="idx" aria-hidden="true" data-en="[03]">[٠٣]</span><span class="tick" aria-hidden="true"></span><span class="lab__tag" dir="ltr">DECODE // LAYERS</span></div>
+        <h2 data-en="Payload Research">أبحاث الحِمل</h2>
+        <p class="desc" data-en="Identifies and decodes base64, hex, gzip, XOR (with key recovery) and loader stagers, and maps encrypted regions. Decoding only.">بتعرّف وتفك طبقات base64 وhex وgzip وXOR وتسترجع المفتاح، وتوريك المناطق المشفّرة، من غير أي توليد.</p>
+        <div class="files">
+          <a class="ink" href="downloads/phantom-payload.py" download><span data-en="Download the module">نزّل الوحدة</span><span class="sz">130 KB</span></a>
+        </div>
+        <p class="fname">phantom-payload.py</p>
+      </article>
+      <article class="card card--lab edge" data-platform="lab win" data-search="تحليل الملفات التنفيذية binary analysis pe elf parser هيدر header sections imports resources tls rich anomaly phantom">
+        <div class="card-top"><span class="idx" aria-hidden="true" data-en="[04]">[٠٤]</span><span class="tick" aria-hidden="true"></span><span class="lab__tag" dir="ltr">PE // ELF</span></div>
+        <h2 data-en="Binary Analysis">تحليل الملفات التنفيذية</h2>
+        <p class="desc" data-en="A PE and ELF parser written from scratch: headers, sections with permissions, imports by DLL, resources, TLS, Rich header and an anomaly list.">قارئ PE و ELF مكتوب من الصفر: هيدرات، أقسام بصلاحياتها، استيراد بالمكتبة، موارد، TLS، وRich header، وقائمة شذوذ.</p>
+        <div class="files">
+          <a class="ink" href="downloads/phantom-binary.py" download><span data-en="Download the module">نزّل الوحدة</span><span class="sz">122 KB</span></a>
+        </div>
+        <p class="fname">phantom-binary.py</p>
+      </article>
+      <article class="card card--lab edge" data-platform="lab win" data-search="أبحاث الثغرات exploit research ثغرة cyclic pattern offset crash core dump fuzz فازينج aslr dep cfg phantom">
+        <div class="card-top"><span class="idx" aria-hidden="true" data-en="[05]">[٠٥]</span><span class="tick" aria-hidden="true"></span><span class="lab__tag" dir="ltr">CRASH // FUZZ</span></div>
+        <h2 data-en="Exploit Research">أبحاث الثغرات</h2>
+        <p class="desc" data-en="Cyclic pattern and offset finder, crash triage from a real core dump, a fuzzing harness that records unique crashes, and a mitigation check.">نمط دوري وحساب إزاحة، تشريح انهيار حقيقي من core dump، مِطرقة fuzzing بتسجّل الانهيارات الفريدة، وفحص ASLR وDEP وCFG.</p>
+        <div class="files">
+          <a class="ink" href="downloads/phantom-exploit.py" download><span data-en="Download the module">نزّل الوحدة</span><span class="sz">133 KB</span></a>
+        </div>
+        <p class="fname">phantom-exploit.py</p>
+      </article>
+      <article class="card card--lab edge" data-platform="lab win" data-search="التشفير crypto cryptography hash هاش cipher aes chacha20 rsa شفرات كلاسيكية fips rfc vectors phantom">
+        <div class="card-top"><span class="idx" aria-hidden="true" data-en="[06]">[٠٦]</span><span class="tick" aria-hidden="true"></span><span class="lab__tag" dir="ltr">CIPHER // VECTORS</span></div>
+        <h2 data-en="Cryptography">التشفير</h2>
+        <p class="desc" data-en="Hash and cipher identification, classical solvers, plus real AES, ChaCha20 and RSA verified against the FIPS and RFC test vectors.">تعرّف على الهاش والتشفير، حل الشفرات الكلاسيكية، وAES وChaCha20 وRSA حقيقيين مُختبَرين بمتجهات FIPS وRFC.</p>
+        <div class="files">
+          <a class="ink" href="downloads/phantom-crypto.py" download><span data-en="Download the module">نزّل الوحدة</span><span class="sz">138 KB</span></a>
+        </div>
+        <p class="fname">phantom-crypto.py</p>
+      </article>
+      <article class="card card--lab edge" data-platform="lab win" data-search="التنقيح debug debugging منقح breakpoint نقاط توقف single step ذاكرة memory stack مكدس modules phantom">
+        <div class="card-top"><span class="idx" aria-hidden="true" data-en="[07]">[٠٧]</span><span class="tick" aria-hidden="true"></span><span class="lab__tag" dir="ltr">DEBUG // LIVE</span></div>
+        <h2 data-en="Debugging">التنقيح</h2>
+        <p class="desc" data-en="A working debugger: software and hardware breakpoints, single step, memory read and write, stack dump and module load logging.">منقّح شغال: نقاط توقف برمجية وعتادية، خطوة واحدة، قراءة وكتابة الذاكرة، تفريغ المكدس، وتسجيل المكتبات.</p>
+        <div class="files">
+          <a class="ink" href="downloads/phantom-debug.py" download><span data-en="Download the module">نزّل الوحدة</span><span class="sz">135 KB</span></a>
+        </div>
+        <p class="fname">phantom-debug.py</p>
+      </article>
+      <article class="card card--lab edge" data-platform="lab win" data-search="داخل ويندوز windows internals عمليات processes خيوط threads مقابض handles tokens services drivers native api phantom">
+        <div class="card-top"><span class="idx" aria-hidden="true" data-en="[08]">[٠٨]</span><span class="tick" aria-hidden="true"></span><span class="lab__tag" dir="ltr">WIN // INTERNALS</span></div>
+        <h2 data-en="Windows Internals">داخل ويندوز</h2>
+        <p class="desc" data-en="Processes, threads, handles, tokens, services and drivers through the native API, with integrity level and privileges.">عمليات وخيوط ومقابض ورموز وصول وخدمات وسوائق من الواجهة الأصلية، مع مستوى التكامل والصلاحيات.</p>
+        <div class="files">
+          <a class="ink" href="downloads/phantom-win.py" download><span data-en="Download the module">نزّل الوحدة</span><span class="sz">137 KB</span></a>
+        </div>
+        <p class="fname">phantom-win.py</p>
+      </article>
+      <article class="card card--lab card--kit edge" data-platform="lab win" data-search="فانتوم معمل phantom lab full kit الحزمة الكاملة حزمة archive الكود العينات المستندات الاختبار الذاتي self test framework samples docs zip">
+        <div class="card-top"><span class="idx" aria-hidden="true" data-en="[09]">[٠٩]</span><span class="tick" aria-hidden="true"></span><span class="lab__tag" dir="ltr">FULL // KIT</span></div>
+        <p class="lab" data-en="full kit">الحزمة الكاملة</p>
+        <h2 class="card--kit__name" dir="ltr">PHANTOM LAB</h2>
+        <p class="desc" data-en="All eight in one package: the framework, the samples, the Arabic docs and the self-test.">الثمانية كلهم في حزمة واحدة: الكود، العيّنات، المستندات العربية، والاختبار الذاتي.</p>
+        <div class="files">
+          <a class="ink" href="downloads/PHANTOM-LAB.zip" download><span data-en="Download the full kit">نزّل الحزمة كاملة</span><span class="sz">464 KB</span></a>
+        </div>
+        <p class="fname">PHANTOM-LAB.zip</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="deckwrap" aria-label="شريط التحكم" data-en-aria="Deck">
+    <div class="wrap">
+      <div class="deck edge">
+        <div class="deck__col deck__col--a">
+          <div class="deck__date">
+            <b class="deck__d" dir="ltr" id="deckdate">12/12</b>
+            <b class="deck__h" dir="ltr" id="deckhour">5 AM</b>
+          </div>
+          <span class="deck__yr" aria-hidden="true" dir="ltr">Ø 26</span>
+
+          <a class="deck__chip" href="index.html#shelf">
+            <span class="deck__chip-lab" data-en="current project">المشروع الحالي</span>
+            <span class="deck__chip-row">
+              <b dir="ltr">FSØC1FØTØUH</b>
+              <i class="deck__fav" dir="ltr">LIVE</i>
+            </span>
+          </a>
+
+          <div class="deck__mini">
+            <a class="deck__mbtn" href="downloads/all-tools.zip" download aria-label="نزّل كل حاجة" data-en-aria="Download everything" title="all-tools.zip">
+              <svg aria-hidden="true"><use href="#i-dl"/></svg>
+            </a>
+            <a class="deck__mbtn" href="index.html#shelf" aria-label="الرف" data-en-aria="The shelf">
+              <svg aria-hidden="true"><use href="#i-list"/></svg>
+            </a>
+          </div>
+        </div>
+
+        <div class="deck__col deck__col--b">
+          <div class="dial" aria-hidden="true">
+            <span class="dial__face"></span>
+            <span class="dial__mk dial__mk--12"></span>
+            <span class="dial__mk dial__mk--3"></span>
+            <span class="dial__mk dial__mk--6"></span>
+            <span class="dial__mk dial__mk--9"></span>
+            <span class="dial__hh" id="dialh"></span>
+            <span class="dial__mm" id="dialm"></span>
+            <span class="dial__pin"></span>
+          </div>
+          <p class="deck__cap" dir="ltr" aria-hidden="true">LOCAL · 24H</p>
+        </div>
+
+        <div class="deck__col deck__col--c">
+          <div class="deck__tile">
+            <img src="assets/ref/flower.jpg" alt="" width="480" height="480" loading="lazy">
+            <span class="deck__tile-grain" aria-hidden="true"></span>
+            <button class="deck__heart" type="button" aria-pressed="false" aria-label="احفظ الشريط" data-en-aria="Save the reel" title="FAV">
+              <svg aria-hidden="true"><use href="#i-heart"/></svg>
+            </button>
+          </div>
+          <p class="deck__tname" dir="ltr">REEL 02 / SIGNAL</p>
+          <div class="deck__transport">
+            <button class="deck__tbtn" type="button" data-step="-1" aria-label="اللي قبل" data-en-aria="Previous section">
+              <svg aria-hidden="true"><use href="#i-prev"/></svg>
+            </button>
+            <button class="deck__tbtn deck__tbtn--play" type="button" id="tapepause" aria-pressed="false" aria-label="وقّف الحركة" data-en-aria="Pause motion">
+              <svg class="ic-pause" aria-hidden="true"><use href="#i-pause"/></svg>
+              <svg class="ic-play" aria-hidden="true"><use href="#i-play"/></svg>
+            </button>
+            <button class="deck__tbtn" type="button" data-step="1" aria-label="اللي بعد" data-en-aria="Next section">
+              <svg aria-hidden="true"><use href="#i-next"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="deck__col deck__col--d">
+          <a class="deck__up" href="index.html#add">
+            <span data-en="Add a tool">أضف أداة</span>
+            <i class="deck__up-sub" dir="ltr">UPLOAD · 3 STEPS</i>
+          </a>
+          <a class="deck__sq" href="index.html" aria-label="لفوق" data-en-aria="Back to top">
+            <svg aria-hidden="true"><use href="#i-up2"/></svg>
+          </a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- reference 01, small: the same mark, splitting the reel between sections -->
+  <div class="div" aria-hidden="true"><img src="assets/ref/skull.png" alt="" width="520" height="520" loading="lazy"></div>
+
+  <div class="wrap">
+    <section class="how glass edge" id="add">
+      <span class="how__warn" aria-hidden="true"></span>
+      <h2 data-en="Add a tool in three steps">إزاي تضيف أداة في ٣ خطوات</h2>
+      <p class="lead" data-en="No build step, no program to install. The page is plain files: whatever you change here shows up on the site the moment you save it.">مفيش بناء ولا برنامج تثبّته. الصفحة ملفات عادية: اللي تغيّره هنا بيظهر على الموقع أول ما تحفظ.</p>
+      <div class="how__grid">
+      <ol class="steps">
+        <li>
+          <span class="n" aria-hidden="true">01</span>
+          <div>
+            <h3 data-en="Put the file in the downloads folder">حط الملف في فولدر downloads</h3>
+            <p data-en="Use a Latin name with no spaces, so the link never breaks.">خلي الاسم بحروف لاتيني من غير مسافات، عشان اللينك ميتكسرش.</p>
+            <code>downloads/mytool.py</code>
+          </div>
+        </li>
+        <li>
+          <span class="n" aria-hidden="true">02</span>
+          <div>
+            <h3 data-en="Copy a card and change three things">انسخ كارت وغيّر ٣ حاجات</h3>
+            <p data-en="In index.html, copy any card, then change the title, the one line under it, and the file name in the download link.">في index.html انسخ أي كارت، وغيّر العنوان، والسطر اللي تحته، واسم الملف في لينك التنزيل.</p>
+            <code>href="downloads/mytool.py"</code>
+          </div>
+        </li>
+        <li>
+          <span class="n" aria-hidden="true">03</span>
+          <div>
+            <h3 data-en="Save the change on GitHub">احفظ التغيير على GitHub</h3>
+            <p data-en="Upload the file, then commit the change. The site updates by itself within a minute.">ارفع الملف، وبعدين اعمل Commit للتغيير. الموقع بيتحدّث لوحده في أقل من دقيقة.</p>
+            <code>git add . &amp;&amp; git commit -m "new tool" &amp;&amp; git push</code>
+          </div>
+        </li>
+      </ol>
+      <aside class="how__side">
+        <p class="how__seal-cap" dir="ltr" aria-hidden="true">CAUTION // 25 MB</p>
+        <details>
+          <summary data-en="If the file is bigger than 25 MB">لو الملف أكبر من ٢٥ ميجا</summary>
+          <p data-en="GitHub refuses files over 100 MB, and starts warning from 50 MB. For anything above 25 MB, keep the file on Google Drive and put its link in the card instead of a local file.">GitHub بيرفض أي ملف فوق ١٠٠ ميجا، وبيبدأ يحذّر من ٥٠. لأي ملف فوق ٢٥ ميجا، خلّيه على Google Drive وحط اللينك بتاعه في الكارت بدل الملف المحلي.</p>
+        </details>
+      </aside>
+      </div>
+    </section>
+  </div>
+
+  <!-- reference 01: the glitch skull closes the reel, at size -->
+  <div class="tape tape--b" aria-hidden="true">
+    <span class="tape__tex"></span>
+    <div class="wrap tape__in">
+      <p class="tape__lab" dir="ltr"><span>TAPE 02</span><i></i><span>END OF REEL</span></p>
+      <p class="tape__end" dir="ltr"><img class="endmark" src="assets/ref/skull.png" alt="" width="520" height="520" loading="lazy"> FSØC1FØTØUH</p>
+    </div>
+  </div>
+
+</main>
+
+<footer class="foot">
+  <!-- reference 10: red binary rain, the footer band -->
+  <span class="foot__tex" aria-hidden="true"></span>
+  <div class="wrap status">
+    <span class="dot" aria-hidden="true"></span>
+    <span><b class="ar" data-en="Live">شغال</b></span>
+    <span>GitHub Pages</span>
+    <span class="ar" data-en="no trackers, no accounts">بدون تتبّع ولا حسابات</span>
+    <span class="sp name">FS<span class="o">Ø</span>C1F<span class="o">Ø</span>T<span class="o">Ø</span>UH</span>
+    <span>v2.0</span>
+  </div>
+</footer>
+
+<div class="vig" aria-hidden="true"></div>
+<div class="track" aria-hidden="true"></div>
+<div class="grain" aria-hidden="true"></div>
+
+<script src="assets/app.js" defer></script>
+</body>
+</html>
